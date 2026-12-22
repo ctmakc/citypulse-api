@@ -88,7 +88,9 @@ export function runCheck(
         proposed: 'not stated',
         result: 'review' as const,
         valueFrom: null,
-        explanation: 'The check found no number for this in the form or the description. A person confirms it on the site plan.',
+        explanation: ai.model
+          ? 'The check found no number for this in the form or the description. A person confirms it on the site plan.'
+          : 'The form has no number for this, and the description was not read. A person confirms it on the site plan.',
       };
     }
     if (typed === undefined && read?.approximate) {

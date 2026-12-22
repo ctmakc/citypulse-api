@@ -54,3 +54,10 @@ it('leaves an approximate number to a person', () => {
   const r = runCheck(input(), { heightM: { value: 9, quote: 'about 9 m high', approximate: true } });
   expect(rule(r, 'Z-04')).toMatchObject({ result: 'review', proposed: '9 m, not exact' });
 });
+
+it('says that the description was not read when no model answered', () => {
+  const text = (model: string | null) =>
+    runCheck({ measurements: {}, documents: [] } as never, {}, { model, summary: null }).rules[0].explanation;
+  expect(text(null)).toContain('the description was not read');
+  expect(text('some-model')).toContain('found no number');
+});
