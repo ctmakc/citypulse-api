@@ -16,8 +16,8 @@ export interface TenantHeader {
   type: string;
   country: string;
   population: number | null;
-  riskScore: number;
-  riskLabel: string;
+  /** Demo city: every page of the report says the data is made up. */
+  demo: boolean;
 }
 
 export interface AlertRow {
@@ -41,7 +41,6 @@ export interface GrantProjectRow {
   grantProgram: string | null;
   grantEligibility: string | null;
   grantMatch: string | null;
-  probability: number | null;
   status: string;
   urgency: string | null;
 }
@@ -49,9 +48,6 @@ export interface GrantProjectRow {
 export interface GrantSummary {
   totalProjects: number;
   totalCost: number;
-  /** Cost-weighted expected (probability-adjusted) value of the pipeline. */
-  expectedValue: number;
-  avgProbability: number;
   projects: GrantProjectRow[];
 }
 
@@ -69,7 +65,6 @@ export interface AssetRow {
   district: string | null;
   department: string | null;
   condition: number;
-  failureProb: number;
   riskLevel: RiskLevel;
   replacementCost: number | null;
 }
@@ -112,8 +107,7 @@ export class ReportDataService {
       type: t.type,
       country: t.country,
       population: t.population,
-      riskScore: t.riskScore,
-      riskLabel: t.riskLabel,
+      demo: t.demo,
     };
   }
 
@@ -173,24 +167,15 @@ export class ReportDataService {
       orderBy: [{ cost: 'desc' }, { title: 'asc' }],
     });
     let totalCost = 0;
-    let expectedValue = 0;
-    let probSum = 0;
-    let probCount = 0;
     const rows: GrantProjectRow[] = projects.map((p) => {
       const cost = p.cost ?? 0;
       totalCost += cost;
-      if (p.probability != null) {
-        expectedValue += cost * p.probability;
-        probSum += p.probability;
-        probCount += 1;
-      }
       return {
         title: p.title,
         cost,
         grantProgram: p.grantProgram,
         grantEligibility: p.grantEligibility,
         grantMatch: p.grantMatch,
-        probability: p.probability,
         status: p.status,
         urgency: p.urgency,
       };
@@ -198,8 +183,6 @@ export class ReportDataService {
     return {
       totalProjects: projects.length,
       totalCost,
-      expectedValue,
-      avgProbability: probCount ? probSum / probCount : 0,
       projects: rows,
     };
   }
@@ -208,7 +191,7 @@ export class ReportDataService {
   async riskiestAssets(tenantId: string, take = 50): Promise<AssetRow[]> {
     const assets = await this.prisma.asset.findMany({
       where: { tenantId },
-      orderBy: [{ failureProb: 'desc' }, { condition: 'asc' }, { name: 'asc' }],
+      orderBy: [{ riskLevel: 'desc' }, { condition: 'asc' }, { name: 'asc' }],
       take,
     });
     return assets.map((a) => ({
@@ -217,7 +200,6 @@ export class ReportDataService {
       district: a.district,
       department: a.department,
       condition: a.condition,
-      failureProb: a.failureProb,
       riskLevel: a.riskLevel,
       replacementCost: a.replacementCost,
     }));
@@ -225,14 +207,13 @@ export class ReportDataService {
 
   async assetConditionAverages(
     tenantId: string,
-  ): Promise<{ avgCondition: number; avgFailureProb: number }> {
+  ): Promise<{ avgCondition: number }> {
     const agg = await this.prisma.asset.aggregate({
       where: { tenantId },
-      _avg: { condition: true, failureProb: true },
+      _avg: { condition: true },
     });
     return {
       avgCondition: Math.round(agg._avg.condition ?? 0),
-      avgFailureProb: Number((agg._avg.failureProb ?? 0).toFixed(3)),
     };
   }
 
@@ -355,14 +336,14 @@ export class ReportDataService {
     if (risk.critical > 0) {
       actions.push({
         priority: 'HIGH',
-        text: `Dispatch inspection crews to ${risk.critical.toLocaleString()} critical-risk assets`,
+        text: `Inspect ${risk.critical.toLocaleString()} asset${risk.critical > 1 ? 's' : ''} in critical condition`,
         dept: 'Public Works',
       });
     }
     if (counts.criticalAlerts > 0) {
       actions.push({
         priority: 'HIGH',
-        text: `Escalate ${counts.criticalAlerts} critical alert${counts.criticalAlerts > 1 ? 's' : ''} to emergency management`,
+        text: `Review ${counts.criticalAlerts} critical alert${counts.criticalAlerts > 1 ? 's' : ''} with the responsible department`,
         dept: 'City Manager',
       });
     }
@@ -390,7 +371,7 @@ export class ReportDataService {
     if (actions.length === 0) {
       actions.push({
         priority: 'LOW',
-        text: 'All systems nominal — continue routine inspection schedule',
+        text: 'No open alerts, reports or work orders',
         dept: 'Operations',
       });
     }

@@ -25,12 +25,12 @@ export const REPORTS: {
 
 export const WORK_ORDERS: {
   title: string; department: string; priority: Priority; status: WorkOrderStatus;
-  assignee: string | null; source: string; asset?: string; report?: string; dueInDays: number;
+  assignee: string | null; source: string; asset?: string; report?: string; dueInDays?: number;
 }[] = [
   { title: 'Inspect trunk main MX-118', department: 'Water Authority', priority: 'CRITICAL', status: 'IN_PROGRESS', assignee: 'Water crew 1', source: 'Asset WTR-2207', asset: 'WTR-2207', dueInDays: 1 },
   { title: 'Cedar St bridge inspection', department: 'Public Works', priority: 'HIGH', status: 'SCHEDULED', assignee: 'Bridge inspector', source: 'Asset BRG-0072', asset: 'BRG-0072', dueInDays: 5 },
-  { title: 'Pothole: Vine St at 6th', department: 'Public Works', priority: 'MEDIUM', status: 'ASSIGNED', assignee: null, source: 'Resident report', report: 'Pothole', dueInDays: 2 },
-  { title: 'Streetlight out: 40 Birch Ave', department: 'Utilities', priority: 'LOW', status: 'ASSIGNED', assignee: null, source: 'Resident report', report: 'Streetlight out', dueInDays: 6 },
+  { title: 'Pothole: Vine St at 6th', department: 'Public Works', priority: 'MEDIUM', status: 'ASSIGNED', assignee: null, source: 'Resident report', report: 'Pothole' },
+  { title: 'Streetlight out: 40 Birch Ave', department: 'Utilities', priority: 'LOW', status: 'ASSIGNED', assignee: null, source: 'Resident report', report: 'Streetlight out' },
 ];
 
 const ALL = ['D-01', 'D-02', 'D-03', 'D-04', 'D-05', 'D-06', 'D-07', 'D-08'];
@@ -52,9 +52,14 @@ export const PERMITS: {
   },
 ];
 
+/** Same list as the Capital & Grants concept screen (PROJECTS in the web repository, lib/data.ts). */
 export const PROJECTS = [
-  { title: 'Riverside trunk main replacement', cost: 2400000, urgency: 'Immediate', status: 'Identified' },
-  { title: 'Cedar St bridge rehabilitation', cost: 4800000, urgency: 'High', status: 'Identified' },
+  { title: 'Riverside trunk main replacement', cost: 2400000, urgency: 'Immediate', status: 'Identified', grantProgram: 'Water resilience grant', grantMatch: '80%' },
+  { title: 'NE Ridge wildfire buffer and sensors', cost: 3100000, urgency: 'High', status: 'Identified', grantProgram: 'Hazard mitigation grant', grantMatch: '75%' },
+  { title: 'Cedar St bridge rehabilitation', cost: 4800000, urgency: 'High', status: 'Identified', grantProgram: 'Bridge rehabilitation grant', grantMatch: '80%' },
+  { title: 'Lead service-line replacement, Westbank', cost: 5600000, urgency: 'High', status: 'Identified', grantProgram: 'Drinking water grant', grantMatch: '90%' },
+  { title: 'Signal modernization, Old Town', cost: 1900000, urgency: 'Medium', status: 'Identified', grantProgram: 'Congestion and air quality grant', grantMatch: '70%' },
+  { title: 'School-zone air monitoring', cost: 700000, urgency: 'Medium', status: 'Identified', grantProgram: 'Community air grant', grantMatch: '100%' },
 ];
 
 export const ALERTS: { severity: Severity; category: string; title: string; location: string; department: string }[] = [

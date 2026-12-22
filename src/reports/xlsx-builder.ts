@@ -20,7 +20,7 @@ export interface XlsxReportInput {
   workOrders: WorkOrderRow[];
   reports311: Report311Row[];
   grant: GrantSummary;
-  conditionAverages: { avgCondition: number; avgFailureProb: number };
+  conditionAverages: { avgCondition: number };
 }
 
 /**
@@ -79,19 +79,14 @@ function buildSummarySheet(wb: ExcelJS.Workbook, input: XlsxReportInput): void {
   ws.getRow(2).height = 20;
 
   const rows: Array<[string, string | number]> = [
+    ...(input.tenant.demo
+      ? [['Data', 'Sample data, fictional city'] as [string, string]]
+      : []),
     ['Tenant', input.tenant.name],
     ['Type', input.tenant.type],
     ['Country', input.tenant.country],
     ['Population', input.tenant.population ?? 'n/a'],
-    [
-      'City Risk Score',
-      `${input.tenant.riskScore} (${input.tenant.riskLabel})`,
-    ],
     ['Avg Asset Condition', input.conditionAverages.avgCondition],
-    [
-      'Avg Failure Probability',
-      `${Math.round(input.conditionAverages.avgFailureProb * 100)}%`,
-    ],
     ['Tracked Assets', input.assets.length],
     ['Work Orders (this export)', input.workOrders.length],
     ['311 Reports (this export)', input.reports311.length],
@@ -123,7 +118,6 @@ function buildAssetsSheet(wb: ExcelJS.Workbook, assets: AssetRow[]): void {
     { header: 'District', key: 'district', width: 16 },
     { header: 'Department', key: 'department', width: 20 },
     { header: 'Condition', key: 'condition', width: 12 },
-    { header: 'Failure Prob', key: 'failureProb', width: 14 },
     { header: 'Risk Level', key: 'riskLevel', width: 14 },
     { header: 'Replacement Cost', key: 'replacementCost', width: 18 },
   ] as ExcelJS.Column[];
@@ -136,15 +130,13 @@ function buildAssetsSheet(wb: ExcelJS.Workbook, assets: AssetRow[]): void {
       district: a.district ?? '',
       department: a.department ?? '',
       condition: a.condition,
-      failureProb: a.failureProb,
       riskLevel: a.riskLevel,
       replacementCost: a.replacementCost ?? null,
     });
   }
-  ws.getColumn('failureProb').numFmt = '0%';
   ws.getColumn('replacementCost').numFmt = '$#,##0';
   colorByRisk(ws, 'riskLevel');
-  ws.autoFilter = 'A1:H1';
+  ws.autoFilter = 'A1:G1';
   ws.views = [{ state: 'frozen', ySplit: 1 }];
 }
 
@@ -210,12 +202,10 @@ function buildGrantSheet(wb: ExcelJS.Workbook, grant: GrantSummary): void {
   });
   ws.columns = [
     { header: 'Project', key: 'title', width: 42 },
-    { header: 'Program', key: 'grantProgram', width: 18 },
+    { header: 'Program', key: 'grantProgram', width: 32 },
     { header: 'Eligibility', key: 'grantEligibility', width: 16 },
     { header: 'Cost', key: 'cost', width: 16 },
     { header: 'Match', key: 'grantMatch', width: 10 },
-    { header: 'P(Win)', key: 'probability', width: 10 },
-    { header: 'Expected Value', key: 'expected', width: 18 },
     { header: 'Urgency', key: 'urgency', width: 12 },
     { header: 'Status', key: 'status', width: 14 },
   ] as ExcelJS.Column[];
@@ -227,8 +217,6 @@ function buildGrantSheet(wb: ExcelJS.Workbook, grant: GrantSummary): void {
       grantEligibility: p.grantEligibility ?? '',
       cost: p.cost,
       grantMatch: p.grantMatch ?? '',
-      probability: p.probability ?? null,
-      expected: p.probability != null ? p.cost * p.probability : null,
       urgency: p.urgency ?? '',
       status: p.status,
     });
@@ -237,17 +225,13 @@ function buildGrantSheet(wb: ExcelJS.Workbook, grant: GrantSummary): void {
   const totalRow = ws.addRow({
     title: 'TOTAL',
     cost: grant.totalCost,
-    probability: grant.avgProbability,
-    expected: grant.expectedValue,
   });
   totalRow.font = { bold: true };
   totalRow.eachCell((cell) => {
     cell.border = { top: { style: 'thin', color: { argb: 'FF0B1F33' } } };
   });
   ws.getColumn('cost').numFmt = '$#,##0';
-  ws.getColumn('expected').numFmt = '$#,##0';
-  ws.getColumn('probability').numFmt = '0%';
-  ws.autoFilter = 'A1:I1';
+  ws.autoFilter = 'A1:G1';
   ws.views = [{ state: 'frozen', ySplit: 1 }];
 }
 

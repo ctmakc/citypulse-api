@@ -38,6 +38,7 @@ export class DemoService {
       role: UserRole.CITY_MANAGER,
     };
     const ago = (h: number) => new Date(Date.now() - h * HOUR);
+    const target = (hoursAgo: number) => new Date(Date.now() + (96 - hoursAgo) * HOUR);
     const reportIds = REPORTS.map(() => randomUUID());
 
     await this.prisma.$transaction([
@@ -59,16 +60,19 @@ export class DemoService {
       this.prisma.report311.createMany({
         data: REPORTS.map(({ hoursAgo, ...r }, i) => ({
           ...r, id: reportIds[i], tenantId, trackingCode: publicCode('311'),
-          createdAt: ago(hoursAgo), slaDeadline: new Date(Date.now() + (96 - hoursAgo) * HOUR),
+          createdAt: ago(hoursAgo), slaDeadline: target(hoursAgo),
         })),
       }),
       this.prisma.workOrder.createMany({
-        data: WORK_ORDERS.map(({ asset, report, dueInDays, ...w }) => ({
-          ...w, tenantId,
-          assetId: asset ? `${asset}-${tenantId}` : null,
-          reportId: report ? reportIds[REPORTS.findIndex((r) => r.category === report)] : null,
-          dueDate: new Date(Date.now() + dueInDays * 24 * HOUR),
-        })),
+        data: WORK_ORDERS.map(({ asset, report, dueInDays = 0, ...w }) => {
+          const at = REPORTS.findIndex((r) => r.category === report);
+          return {
+            ...w, tenantId,
+            assetId: asset ? `${asset}-${tenantId}` : null,
+            reportId: at < 0 ? null : reportIds[at],
+            dueDate: at < 0 ? new Date(Date.now() + dueInDays * 24 * HOUR) : target(REPORTS[at].hoursAgo),
+          };
+        }),
       }),
       ...PERMITS.map(({ hoursAgo, ...p }) =>
         this.prisma.permitApplication.create({

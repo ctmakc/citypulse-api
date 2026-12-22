@@ -5,6 +5,12 @@
  */
 const ZBL =
   'https://vaughancloud.sharepoint.com/:f:/s/zb/Ehypq2tWUDtNjrSyk_jqQJ4BatQlxiMXi7MAZhmKotM2cA?e=BNuSRd';
+/** By-law as enacted on 20 Oct 2021: a direct PDF, so a link can open the exact page. */
+const ENACTED =
+  'https://www.vaughan.ca/sites/default/files/City%20of%20Vaughan%20Comprehensive%20Zoning%20By-law%20001-2021%20FINAL.pdf';
+const TABLE_7_4 = { sourceUrl: `${ENACTED}#page=110`, sourceNote: 'Opens page 110. Same value on page 111 of the current consolidation.' };
+const TABLE_6_2 = { sourceUrl: `${ENACTED}#page=83`, sourceNote: 'Opens page 83. Same value on pages 81-82 of the current consolidation.' };
+const SECTION_4_19 = { sourceUrl: ZBL, sourceNote: 'Opens the City folder with the current consolidation: file 01, page 61.' };
 const MV_DOCS =
   'https://vaughancloud.sharepoint.com/:b:/s/zb/EVjycHnWnUpNh3OA6kEGPkMBRRnP6LzOZ7CL6IYASQASLA?e=PVaevi';
 const MV_PLAN =
@@ -12,9 +18,10 @@ const MV_PLAN =
 
 export const RULESET = {
   id: 'VAU-ZBL001-R3-MV',
-  version: '0.3',
+  version: '0.4',
   label: 'City of Vaughan By-law 001-2021, R3 zone, minor variance',
   source: 'Office consolidation of By-law 001-2021 as of 24 Feb 2026',
+  sourceUrl: ZBL,
   checkedOn: '2026-12-20',
 };
 
@@ -34,18 +41,20 @@ export interface ZoningRule {
   rule: string;
   clause: string;
   sourceUrl: string;
+  /** What the reader finds behind the link. */
+  sourceNote: string;
   kind: 'min' | 'max';
   limit: number;
   unit: 'm' | '%' | 'spaces';
 }
 
 export const ZONING_RULES: ZoningRule[] = [
-  { id: 'Z-01', key: 'rearYardM', rule: 'Minimum rear yard', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', sourceUrl: ZBL, kind: 'min', limit: 6, unit: 'm' },
-  { id: 'Z-02', key: 'sideYardM', rule: 'Minimum interior side yard', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', sourceUrl: ZBL, kind: 'min', limit: 1.2, unit: 'm' },
-  { id: 'Z-03', key: 'lotCoveragePct', rule: 'Maximum lot coverage', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', sourceUrl: ZBL, kind: 'max', limit: 50, unit: '%' },
-  { id: 'Z-04', key: 'heightM', rule: 'Maximum height', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', sourceUrl: ZBL, kind: 'max', limit: 9.5, unit: 'm' },
-  { id: 'Z-05', key: 'parkingSpaces', rule: 'Parking, single detached dwelling', clause: 'ZBL 001-2021 §6.3.5, Table 6-2', sourceUrl: ZBL, kind: 'min', limit: 2, unit: 'spaces' },
-  { id: 'Z-06', key: 'frontLandscapePct', rule: 'Front yard landscaping (lot frontage 12 m or more)', clause: 'ZBL 001-2021 §4.19.1(2)(b)', sourceUrl: ZBL, kind: 'min', limit: 50, unit: '%' },
+  { id: 'Z-01', key: 'rearYardM', rule: 'Minimum rear yard', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'min', limit: 6, unit: 'm' },
+  { id: 'Z-02', key: 'sideYardM', rule: 'Minimum interior side yard', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'min', limit: 1.2, unit: 'm' },
+  { id: 'Z-03', key: 'lotCoveragePct', rule: 'Maximum lot coverage', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'max', limit: 50, unit: '%' },
+  { id: 'Z-04', key: 'heightM', rule: 'Maximum height', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'max', limit: 9.5, unit: 'm' },
+  { id: 'Z-05', key: 'parkingSpaces', rule: 'Parking, single detached dwelling', clause: 'ZBL 001-2021 §6.3.5, Table 6-2', ...TABLE_6_2, kind: 'min', limit: 2, unit: 'spaces' },
+  { id: 'Z-06', key: 'frontLandscapePct', rule: 'Front yard landscaping (lot frontage 12 m or more)', clause: 'ZBL 001-2021 §4.19.1(2)(b)', ...SECTION_4_19, kind: 'min', limit: 50, unit: '%' },
 ];
 
 export interface DocumentRule {

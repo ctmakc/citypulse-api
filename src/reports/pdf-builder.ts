@@ -43,7 +43,7 @@ export interface PdfReportInput {
   actions: PriorityAction[];
   grant: GrantSummary;
   risk: RiskBreakdown;
-  conditionAverages: { avgCondition: number; avgFailureProb: number };
+  conditionAverages: { avgCondition: number };
   riskiestAssets: AssetRow[];
   environment: EnvReadingRow[];
 }
@@ -71,10 +71,6 @@ function money(n: number): string {
   if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `$${(n / 1_000).toFixed(0)}K`;
   return `$${n.toFixed(0)}`;
-}
-
-function pct(n: number): string {
-  return `${Math.round(n * 100)}%`;
 }
 
 /**
@@ -108,7 +104,7 @@ export function buildReportPdf(input: PdfReportInput): Promise<Buffer> {
       .fillColor(MUTED)
       .fontSize(9)
       .font('Helvetica')
-      .text('AI-POWERED TERRITORIAL INTELLIGENCE', PAGE_MARGIN, 38, {
+      .text('Permits and 311', PAGE_MARGIN, 38, {
         align: 'right',
         width: contentWidth,
       });
@@ -143,11 +139,12 @@ export function buildReportPdf(input: PdfReportInput): Promise<Buffer> {
             : ''),
       );
 
+    if (input.tenant.demo) drawSampleNotice(doc, contentWidth);
     doc.moveDown(0.8);
 
     // ---- Executive summary band ------------------------------------------
     sectionTitle(doc, 'Executive Summary');
-    drawRiskBanner(doc, input.tenant, contentWidth);
+    drawConditionBanner(doc, input.risk, contentWidth);
     doc.moveDown(0.5);
     drawKpiGrid(doc, input, contentWidth);
     doc.moveDown(0.8);
@@ -210,7 +207,7 @@ export function buildReportPdf(input: PdfReportInput): Promise<Buffer> {
         break;
     }
 
-    drawFooters(doc, safe(input.tenant.name));
+    drawFooters(doc, safe(input.tenant.name), input.tenant.demo);
     doc.end();
   });
 }
@@ -242,42 +239,61 @@ function sectionTitle(doc: PDFKit.PDFDocument, label: string): void {
   doc.fillColor(INK).font('Helvetica').fontSize(10);
 }
 
-function drawRiskBanner(
+const SAMPLE_NOTICE =
+  'Sample data. This demo city is fictional. Every asset, alert, project and amount in this report is made up.';
+
+function drawSampleNotice(doc: PDFKit.PDFDocument, width: number): void {
+  const y = doc.y + 8;
+  doc.save();
+  doc.roundedRect(PAGE_MARGIN, y, width, 24, 4).fill('#FBF1DC');
+  doc.restore();
+  doc
+    .fillColor('#6E4807')
+    .font('Helvetica-Bold')
+    .fontSize(9)
+    .text(SAMPLE_NOTICE, PAGE_MARGIN + 10, y + 8, { width: width - 20 });
+  doc.y = y + 24;
+}
+
+/** Counts of recorded asset conditions. No score is calculated or predicted. */
+function drawConditionBanner(
   doc: PDFKit.PDFDocument,
-  tenant: TenantHeader,
+  risk: RiskBreakdown,
   width: number,
 ): void {
-  const h = 56;
+  const h = 48;
   const x = PAGE_MARGIN;
   const y = doc.y;
-  const color = riskColor(tenant.riskScore);
+  const attention = risk.critical + risk.elevated;
+  const color = risk.critical
+    ? SEV_COLOR.CRITICAL
+    : attention
+      ? SEV_COLOR.ELEVATED
+      : SEV_COLOR.OK;
   doc.save();
   doc.roundedRect(x, y, width, h, 6).fill('#F2F6FB');
   doc.roundedRect(x, y, 6, h, 3).fill(color);
   doc
     .fillColor(INK)
     .font('Helvetica-Bold')
-    .fontSize(28)
-    .text(String(tenant.riskScore), x + 18, y + 12, { width: 70 });
-  doc
-    .fillColor(MUTED)
-    .font('Helvetica')
-    .fontSize(8)
-    .text('CITY RISK SCORE', x + 18, y + 42, { width: 80 });
-  doc
-    .fillColor(color)
-    .font('Helvetica-Bold')
-    .fontSize(14)
-    .text(tenant.riskLabel, x + 110, y + 16);
+    .fontSize(13)
+    .text(
+      attention
+        ? `${attention.toLocaleString()} of ${risk.total.toLocaleString()} assets need attention`
+        : `None of ${risk.total.toLocaleString()} assets is marked critical or elevated`,
+      x + 18,
+      y + 10,
+      { width: width - 36 },
+    );
   doc
     .fillColor(MUTED)
     .font('Helvetica')
     .fontSize(9)
     .text(
-      'Composite of asset condition, open alerts, 311 backlog and predicted failures.',
-      x + 110,
-      y + 34,
-      { width: width - 130 },
+      `Recorded risk level: ${risk.critical} critical, ${risk.elevated} elevated, ${risk.watch} watch, ${risk.ok} OK.`,
+      x + 18,
+      y + 29,
+      { width: width - 36 },
     );
   doc.restore();
   doc.y = y + h;
@@ -426,18 +442,16 @@ function sectionGrantPipeline(
     .font('Helvetica')
     .fontSize(10)
     .text(
-      `${grant.totalProjects} capital projects · Total ${money(grant.totalCost)} · ` +
-        `Probability-weighted ${money(grant.expectedValue)} · Avg success ${pct(grant.avgProbability)}`,
+      `${grant.totalProjects} capital projects, total cost ${money(grant.totalCost)}. No application has been submitted from CityPULSE.`,
       { width },
     );
   doc.moveDown(0.4);
   if (detailed && grant.projects.length > 0) {
     const cols = [
       { label: 'PROJECT', w: 0.42 },
-      { label: 'PROGRAM', w: 0.18 },
+      { label: 'PROGRAM', w: 0.32 },
       { label: 'COST', w: 0.14 },
       { label: 'MATCH', w: 0.12 },
-      { label: 'P(WIN)', w: 0.14 },
     ];
     tableHeader(doc, cols, width);
     for (const p of grant.projects) {
@@ -461,10 +475,6 @@ function sectionGrantPipeline(
       x += cols[2].w * width;
       doc.text(safe(p.grantMatch) || '—', x, y0, {
         width: cols[3].w * width - 4,
-      });
-      x += cols[3].w * width;
-      doc.text(p.probability != null ? pct(p.probability) : '—', x, y0, {
-        width: cols[4].w * width - 4,
       });
       doc.y = y0 + rowH;
       hairline(doc, width);
@@ -534,8 +544,7 @@ function sectionRiskiestAssets(
     { label: 'ASSET', w: 0.4 },
     { label: 'TYPE', w: 0.22 },
     { label: 'COND', w: 0.13 },
-    { label: 'P(FAIL)', w: 0.13 },
-    { label: 'RISK', w: 0.12 },
+    { label: 'RISK', w: 0.25 },
   ];
   tableHeader(doc, cols, width);
   for (const a of assets) {
@@ -558,12 +567,10 @@ function sectionRiskiestAssets(
       width: cols[2].w * width - 4,
     });
     x += cols[2].w * width;
-    doc.text(pct(a.failureProb), x, y0, { width: cols[3].w * width - 4 });
-    x += cols[3].w * width;
     doc
       .fillColor(SEV_COLOR[a.riskLevel] ?? MUTED)
       .font('Helvetica-Bold')
-      .text(a.riskLevel, x, y0, { width: cols[4].w * width - 4 });
+      .text(a.riskLevel, x, y0, { width: cols[3].w * width - 4 });
     doc.y = y0 + 13;
     hairline(doc, width);
   }
@@ -665,7 +672,7 @@ function ensureSpace(doc: PDFKit.PDFDocument, needed: number): void {
   }
 }
 
-function drawFooters(doc: PDFKit.PDFDocument, tenantName: string): void {
+function drawFooters(doc: PDFKit.PDFDocument, tenantName: string, demo: boolean): void {
   const range = doc.bufferedPageRange();
   const total = range.count;
   for (let i = range.start; i < range.start + total; i++) {
@@ -688,7 +695,7 @@ function drawFooters(doc: PDFKit.PDFDocument, tenantName: string): void {
       .fillColor(MUTED)
       .font('Helvetica')
       .fontSize(8)
-      .text(`CityPULSE · ${tenantName} · Confidential`, PAGE_MARGIN, y, {
+      .text(`CityPULSE · ${tenantName} · ${demo ? 'Sample data' : 'Internal'}`, PAGE_MARGIN, y, {
         ...opts,
         align: 'left',
       });
@@ -697,11 +704,4 @@ function drawFooters(doc: PDFKit.PDFDocument, tenantName: string): void {
       align: 'right',
     });
   }
-}
-
-function riskColor(score: number): string {
-  if (score >= 75) return SEV_COLOR.CRITICAL;
-  if (score >= 50) return SEV_COLOR.ELEVATED;
-  if (score >= 25) return SEV_COLOR.WATCH;
-  return SEV_COLOR.OK;
 }
