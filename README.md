@@ -13,8 +13,8 @@ Live health check: https://citypulse-api.finmozg.com/api/v1/health
 ## How the permit check works
 
 1. `permit-rules.ts` holds the City of Vaughan rules (By-law 001-2021, R3 zone) with clauses and links.
-2. A language model reads the applicant's text and returns numbers with the exact words that state them.
-3. `verifyExtraction` drops every number whose quote is not in the text. An invented value cannot get further.
+2. `findNumbers` finds every length, percentage and parking count in the text, in digits or words, and converts feet, inches and centimetres. Ranges and "20 x 30 ft" sizes are left out.
+3. A language model says what each found number describes. `assignNumbers` ignores anything that is not in the list, so the model cannot supply a number. The height of a shed, garage or fence is never taken for the house.
 4. `runCheck` compares the numbers with the by-law. This step is plain code.
 5. Missing or contradictory numbers are marked for a person. The check never changes the application status.
 
@@ -36,7 +36,7 @@ npm test
 | `REDIS_HOST`, `REDIS_PORT` | job queue for report exports |
 | `CORS_ORIGIN` | allowed web origins, comma separated |
 | `GROQ_API_KEY`, `NVIDIA_API_KEY` | model providers, tried in this order; both optional |
-| `AI_DAILY_LIMIT` | model calls per day, default 90 |
+| `AI_DAILY_LIMIT` | model calls per day, default 200: Groq allows 100 free requests a day, then the free NVIDIA fallback answers |
 | `AGENT_CRON` | `on` refreshes agent findings every 15 minutes |
 | `SEED_ADMIN_PASSWORD` | required only by `prisma db seed` |
 

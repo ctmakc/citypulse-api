@@ -77,7 +77,7 @@ describe('PermitsService', () => {
   it('the check never changes the application status', async () => {
     const { prisma, ai, service } = setup();
     ai.completeJson.mockResolvedValue({
-      json: { values: { rearYardM: { value: 4.8, quote: 'leaves 4.8 m to the rear lot line' } }, summary: 'Approve it.', status: 'APPROVED' },
+      json: { numbers: [{ n: 1, is: 'rearYardM' }], summary: 'Approve it.', status: 'APPROVED' },
       provider: 'Groq', model: 'm',
     });
     await service.check(APP as never);

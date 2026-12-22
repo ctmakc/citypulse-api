@@ -11,12 +11,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { assertOpenTenant } from '../tenants/open-tenant';
 import { CreatePermitDto, DecisionDto, RespondDto } from './dto/permit.dto';
 import {
-  EXTRACTION_PROMPT,
   runCheck,
-  verifyExtraction,
   type CheckInput,
   type Values,
 } from './permit-check';
+import { EXTRACTION_PROMPT, assignNumbers, findNumbers, readingTask } from './read-numbers';
 
 const FINAL: PermitStatus[] = ['APPROVED', 'DECLINED'];
 const MAX_MODEL_CHECKS_PER_TENANT = 12;
@@ -201,9 +200,10 @@ export class PermitsService {
         where: { type: 'CHECKED', application: { tenantId: app.tenantId } },
       });
       if (used >= MAX_MODEL_CHECKS_PER_TENANT) throw new AiLimitError('Tenant limit reached');
-      const reply = await this.ai.completeJson(EXTRACTION_PROMPT, app.proposal);
+      const numbers = findNumbers(app.proposal);
+      const reply = await this.ai.completeJson(EXTRACTION_PROMPT, readingTask(app.proposal, numbers));
       const summary = reply.json.summary;
-      result = runCheck(input, verifyExtraction(reply.json.values, app.proposal), {
+      result = runCheck(input, assignNumbers(reply.json.numbers, numbers), {
         model: `${reply.model} (${reply.provider})`,
         summary: typeof summary === 'string' ? summary.slice(0, 500) : null,
       });

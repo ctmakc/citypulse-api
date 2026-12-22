@@ -45,7 +45,7 @@ export class AiService {
   constructor(private prisma: PrismaService) {}
 
   private get dailyLimit(): number {
-    return Number(process.env.AI_DAILY_LIMIT ?? 90);
+    return Number(process.env.AI_DAILY_LIMIT ?? 200);
   }
 
   /** Count the call first, so parallel requests cannot overshoot the cap. */

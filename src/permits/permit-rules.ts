@@ -10,7 +10,7 @@ const ENACTED =
   'https://www.vaughan.ca/sites/default/files/City%20of%20Vaughan%20Comprehensive%20Zoning%20By-law%20001-2021%20FINAL.pdf';
 const TABLE_7_4 = { sourceUrl: `${ENACTED}#page=110`, sourceNote: 'Opens page 110. Same value on page 111 of the current consolidation.' };
 const TABLE_6_2 = { sourceUrl: `${ENACTED}#page=83`, sourceNote: 'Opens page 83. Same value on pages 81-82 of the current consolidation.' };
-const SECTION_4_19 = { sourceUrl: ZBL, sourceNote: 'Opens the City folder with the current consolidation: file 01, page 61.' };
+const SECTION_4_19 = { sourceUrl: ZBL, sourceNote: 'Opens the City folder: file 01, page 61. By-law 202-2024 set this standard, and 200-2024 deleted the older 33% row of Table 7-4.' };
 const MV_DOCS =
   'https://vaughancloud.sharepoint.com/:b:/s/zb/EVjycHnWnUpNh3OA6kEGPkMBRRnP6LzOZ7CL6IYASQASLA?e=PVaevi';
 const MV_PLAN =
@@ -18,9 +18,9 @@ const MV_PLAN =
 
 export const RULESET = {
   id: 'VAU-ZBL001-R3-MV',
-  version: '0.4',
+  version: '0.5',
   label: 'City of Vaughan By-law 001-2021, R3 zone, minor variance',
-  source: 'Office consolidation of By-law 001-2021 as of 24 Feb 2026',
+  source: 'Office consolidation of By-law 001-2021, file 01 in the City folder, consolidation date 24 Feb 2026 in its header',
   sourceUrl: ZBL,
   checkedOn: '2026-12-20',
 };
