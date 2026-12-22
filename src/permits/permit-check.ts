@@ -81,27 +81,28 @@ function unitOf(word: string): string {
 }
 
 interface Stated {
-  written: number;
+  /** Ways the model may have repeated the number, for example 31 or 31.5 for 31 ft 6 in. */
+  written: number[];
   value: number;
   original?: string;
 }
 
 /** Numbers of the right kind that the applicant's own words state. */
 function statedNumbers(words: string, unit: ZoningRule['unit']): Stated[] {
-  if (unit === '%') return [...words.matchAll(PERCENT)].map((m) => ({ written: +m[1], value: +m[1] }));
+  if (unit === '%') return [...words.matchAll(PERCENT)].map((m) => ({ written: [+m[1]], value: +m[1] }));
   if (unit === 'spaces') {
     const digits = (words.match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
     const spelled = Object.entries(COUNT_WORDS)
       .filter(([w]) => new RegExp(`\\b${w}\\b`).test(words))
       .map(([, n]) => n);
-    return [...digits, ...spelled].map((n) => ({ written: n, value: n }));
+    return [...digits, ...spelled].map((n) => ({ written: [n], value: n }));
   }
   return [...words.matchAll(LENGTH)].map((m) => {
     const from = unitOf(m[2]);
     const inches = from === 'ft' && m[3] ? +m[3] : 0;
     const value = Math.round((+m[1] * METRES[from] + inches * METRES.in) * 100) / 100;
-    if (from === 'm') return { written: +m[1], value: +m[1] };
-    return { written: +m[1], value, original: `${m[1]} ${from}${inches ? ` ${m[3]} in` : ''}` };
+    if (from === 'm') return { written: [+m[1]], value: +m[1] };
+    return { written: [+m[1], +m[1] + inches / 12], value, original: `${m[1]} ${from}${inches ? ` ${m[3]} in` : ''}` };
   });
 }
 
@@ -118,7 +119,9 @@ export function verifyExtraction(raw: unknown, proposal: string): ExtractedValue
   for (const { key, unit } of ZONING_RULES) {
     const item = (raw as Record<string, unknown>)[key];
     if (!item || typeof item !== 'object') continue;
-    const { value, quote } = item as { value?: unknown; quote?: unknown };
+    const { value: given, quote } = item as { value?: unknown; quote?: unknown };
+    // For a count spelled in the description the model may repeat the word: "two".
+    const value = unit === 'spaces' && typeof given === 'string' ? COUNT_WORDS[given.toLowerCase()] : given;
     if (typeof value !== 'number' || !Number.isFinite(value)) continue;
     if (typeof quote !== 'string' || quote.length > 300) continue;
     const q = squash(quote);
@@ -129,9 +132,8 @@ export function verifyExtraction(raw: unknown, proposal: string): ExtractedValue
     const quoted = q.replace(/(\d),(\d)/g, '$1.$2');
     const found = statedNumbers(unit === 'spaces' ? quoted : words, unit).find(
       (n) =>
-        quoted.includes(String(n.written)) || unit === 'spaces'
-          ? n.written === value || Math.abs(n.value - value) <= 0.02
-          : false,
+        (unit === 'spaces' || quoted.includes(String(n.written[0]))) &&
+        [...n.written, n.value].some((x) => Math.abs(x - value) <= (n.original ? 0.02 : 0.001)),
     );
     const [min, max] = RANGE[key];
     if (!found || found.value < min || found.value > max) continue;
@@ -247,5 +249,5 @@ V is null or {"value":number,"quote":"exact words copied from the description th
 - parkingSpaces: parking spaces or cars that fit on the lot.
 - frontLandscapePct: landscaped share of the front yard, only if stated as a percentage.
 Go through the six values one by one and look for each in the whole description.
-Give the number exactly as written, in metres, feet or any other unit. Never calculate, convert or guess. If the number is not stated, use null.
+Give the number exactly as written, in metres, feet or any other unit, as digits ("two" is 2). For feet with inches the value is the feet number and the quote contains both, for example {"value":20,"quote":"20 feet 3 inches"}. Never calculate, convert or guess. If the number is not stated, use null.
 S is at most two plain sentences for the clerk saying what the applicant wants to build. No opinion on approval, no numbers that are not in the text.`;

@@ -288,6 +288,8 @@ model AgentRun {
   escalation String?
   actions    Json?
   runAt      DateTime @default(now())
+
+  @@index([tenantId])
 }
 
 model EnvironmentalReading {

@@ -93,6 +93,12 @@ describe('numbers in other units', () => {
     expect(read.parkingSpaces?.value).toBe(3);
   });
 
+  it('accepts a spelled count and feet with inches given as a decimal', () => {
+    const t = 'Two parking spaces stay. The house becomes 31 feet 6 inches high.';
+    const r = verifyExtraction({ parkingSpaces: { value: 'two', quote: 'Two parking spaces' }, heightM: { value: 31.5, quote: '31 feet 6 inches high' } }, t);
+    expect(r).toMatchObject({ parkingSpaces: { value: 2 }, heightM: { value: 9.6, original: '31 ft 6 in' } });
+  });
+
   it('compares the converted value with the by-law', () => {
     const r = runCheck(input({ proposal: text }), read);
     expect(rule(r, 'Z-01')).toMatchObject({ result: 'fail', proposed: '5.79 m (19 ft)' });
