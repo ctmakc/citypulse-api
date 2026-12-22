@@ -15,7 +15,7 @@ import {
   type CheckInput,
   type Values,
 } from './permit-check';
-import { EXTRACTION_PROMPT, assignNumbers, findNumbers, readingTask } from './read-numbers';
+import { EXTRACTION_PROMPT, assignNumbers, findNumbers, readingTask, readsEveryNumber } from './read-numbers';
 
 const FINAL: PermitStatus[] = ['APPROVED', 'DECLINED'];
 const MAX_MODEL_CHECKS_PER_TENANT = 12;
@@ -201,7 +201,13 @@ export class PermitsService {
       });
       if (used >= MAX_MODEL_CHECKS_PER_TENANT) throw new AiLimitError('Tenant limit reached');
       const numbers = findNumbers(app.proposal);
-      const reply = await this.ai.completeJson(EXTRACTION_PROMPT, readingTask(app.proposal, numbers));
+      const ask = () => this.ai.completeJson(EXTRACTION_PROMPT, readingTask(app.proposal, numbers));
+      let reply = await ask();
+      if (!readsEveryNumber(reply.json.numbers, numbers)) {
+        this.logger.warn(`${reply.provider} skipped some numbers for ${app.id}, asking again`);
+        reply = await ask();
+        if (!readsEveryNumber(reply.json.numbers, numbers)) throw new Error('The reply does not cover every number');
+      }
       const summary = reply.json.summary;
       result = runCheck(input, assignNumbers(reply.json.numbers, numbers), {
         model: `${reply.model} (${reply.provider})`,
