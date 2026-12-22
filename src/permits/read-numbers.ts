@@ -34,7 +34,7 @@ const RE: Record<Kind, RegExp> = {
   count: new RegExp(`(?<![a-z0-9.,/])(${NUM})[ -](?:[a-z-]+ ){0,2}?(?:cars?|vehicles?|spaces?|spots?|stalls?)\\b|(?:parking|room|space) (?:is |stays )?for (${NUM})\\b(?! ?(?:%|percent|m\\b|ft\\b|feet|met))`, 'g'),
 };
 const METRES: Record<string, number> = { m: 1, cm: 0.01, mm: 0.001, ft: 0.3048, in: 0.0254 };
-const APPROXIMATE = /\b(?:about|approximately|approx\.?|roughly|around|nearly|almost|some|under|over|below|above|less than|more than|up to|at least|at most|no more than|no less than)(?: a| an| the)? $|[~<>≈±] ?$/;
+const APPROXIMATE = /\b(?:about|approximately|approx\.?|roughly|around|nearly|almost|some|under|over|below|above|less than|more than|(?<!(?:goes|go|going|rises|rise|comes) )up to|at least|at most|no more than|no less than)(?: a| an| the)? $|[~<>≈±] ?$/;
 const JOINED_BEFORE = /(?:\d|["'%]|\b(?:m|ft|feet|metres|meters)) ?(?:-|–|x|×|by|to) ?$/;
 const JOINED_AFTER = /^ ?(?:-|–|x|×|by|to) ?\d/;
 

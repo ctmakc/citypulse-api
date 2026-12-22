@@ -21,7 +21,7 @@ try {
   await Promise.all(CASES.map(async ([proposal, want]) => {
     const { reference } = await json(await call('POST', '/permits', null, { tenantId: s.tenantId, applicantName: 'test applicant', address: '1 Test Street (test)', proposal, documents: D, measurements: {} }));
     let v; const t0 = Date.now();
-    do { await new Promise((r) => setTimeout(r, 900)); v = await json(await call('GET', `/permits/track/${reference}`)); } while (v.checkStatus === 'PENDING' && Date.now() - t0 < 70000);
+    do { await new Promise((r) => setTimeout(r, 2000)); v = await json(await call('GET', `/permits/track/${reference}`)); } while (v.checkStatus === 'PENDING' && Date.now() - t0 < 70000);
     const got = v.check.rules.map((r) => `${r.proposed} ${r.result}`);
     const same = JSON.stringify(got) === JSON.stringify(want); if (!same) bad++;
     console.log(same ? 'ok  ' : 'FAIL', v.checkStatus, got.join(' | '));

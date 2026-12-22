@@ -41,7 +41,7 @@ export class PermitsController {
   }
 
   @Get('track/:reference')
-  @Throttle({ default: { ttl: 60_000, limit: 60 } })
+  @Throttle({ default: { ttl: 60_000, limit: 240 } })
   @ApiOperation({ summary: 'Status by reference number (public; the number is the secret)' })
   track(@Param() p: ReferenceParam) {
     return this.service.track(p.reference);

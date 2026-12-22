@@ -45,6 +45,7 @@ describe('numbers found in the description', () => {
 
   it('marks an approximate number', () => {
     expect(findNumbers('It is about 6 m deep and under 9 m high, 1.3 m aside').map((c) => !!c.approximate)).toEqual([true, true, false]);
+    expect(findNumbers('The house goes up to 9.6 m, up to 2 cars').map((c) => !!c.approximate)).toEqual([false, true]);
   });
 
   it('quotes the applicant with the original spelling', () => {
