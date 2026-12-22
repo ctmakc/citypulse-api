@@ -62,8 +62,12 @@ export class JobsController {
     enum: ['agent-runs', 'report-generation', 'data-ingest'],
   })
   @ApiParam({ name: 'id', description: 'Bull job id' })
-  async getJob(@Param('queue') queue: string, @Param('id') id: string) {
-    const state = await this.queue.getJobState(queue, id);
+  async getJob(
+    @Request() req: any,
+    @Param('queue') queue: string,
+    @Param('id') id: string,
+  ) {
+    const state = await this.queue.getJobState(queue, id, req.user.tenantId);
     if (!state) {
       throw new NotFoundException(`Job ${id} not found in queue ${queue}`);
     }

@@ -22,6 +22,9 @@ const adapter = new PrismaPg({ connectionString: url });
 const prisma = new PrismaClient({ adapter } as any);
 
 async function main() {
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD;
+  if (!adminPassword) throw new Error('SEED_ADMIN_PASSWORD is not set');
+
   // Create Meridian tenant
   const tenant = await prisma.tenant.upsert({
     where: { id: 'meridian-tenant-id' },
@@ -48,7 +51,7 @@ async function main() {
       name: 'Jordan Rivera',
       role: UserRole.CITY_MANAGER,
       department: 'City Manager Office',
-      passwordHash: await bcrypt.hash('citypulse2026', 10),
+      passwordHash: await bcrypt.hash(adminPassword, 10),
     },
   });
 
@@ -365,7 +368,6 @@ async function main() {
     'Seed complete — Meridian tenant, 8 assets, 5 alerts, 5 reports, 6 projects, 9 work orders, ' +
       `${inspections.length} inspections, ${incidents.length} incidents`,
   );
-  console.log(`Admin login: admin@meridian.city / citypulse2026`);
   void admin;
 }
 

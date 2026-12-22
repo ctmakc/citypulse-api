@@ -1,5 +1,7 @@
 import {
+  IsIn,
   IsString,
+  MaxLength,
   IsNotEmpty,
   IsOptional,
   IsEmail,
@@ -35,8 +37,7 @@ export class CreateReport311Dto {
   tenantId: string;
 
   @ApiProperty({ enum: REPORT_CATEGORIES, description: 'Issue category' })
-  @IsString()
-  @IsNotEmpty()
+  @IsIn(REPORT_CATEGORIES)
   category: string;
 
   @ApiPropertyOptional({ enum: Severity, default: Severity.LOW })
@@ -47,6 +48,7 @@ export class CreateReport311Dto {
   @ApiProperty({ description: 'Human-readable location or address' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(200)
   location: string;
 
   @ApiPropertyOptional({ description: 'Latitude', example: 45.4215 })
@@ -66,6 +68,7 @@ export class CreateReport311Dto {
   @ApiPropertyOptional({ description: 'Detailed description of the issue' })
   @IsOptional()
   @IsString()
+  @MaxLength(2000)
   description?: string;
 
   @ApiPropertyOptional({ description: 'URL of an attached photo' })

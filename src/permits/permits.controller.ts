@@ -1,0 +1,97 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Request,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
+import { UserRole } from '@prisma/client';
+import { Roles } from '../auth/decorators/roles.decorator';
+import type { JwtPayload } from '../auth/decorators/current-user.decorator';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { CreatePermitDto, DecisionDto, ReferenceParam, RespondDto } from './dto/permit.dto';
+import { DOCUMENT_RULES, RULESET, ZONING_RULES } from './permit-rules';
+import { PermitsService } from './permits.service';
+
+const HOUR = 3_600_000;
+type Req = { user: JwtPayload };
+
+@ApiTags('permits')
+@Controller('permits')
+export class PermitsController {
+  constructor(private service: PermitsService) {}
+
+  @Get('ruleset')
+  @ApiOperation({ summary: 'Rules and documents the check uses (public)' })
+  ruleset() {
+    return { ...RULESET, zoning: ZONING_RULES, documents: DOCUMENT_RULES };
+  }
+
+  @Post()
+  @Throttle({ default: { ttl: HOUR, limit: 30 } })
+  @ApiOperation({ summary: 'Submit an application (public)' })
+  submit(@Body() dto: CreatePermitDto) {
+    return this.service.submit(dto);
+  }
+
+  @Get('track/:reference')
+  @Throttle({ default: { ttl: 60_000, limit: 240 } })
+  @ApiOperation({ summary: 'Status by reference number (public; the number is the secret)' })
+  track(@Param() p: ReferenceParam) {
+    return this.service.track(p.reference);
+  }
+
+  @Post('track/:reference/respond')
+  @HttpCode(200)
+  @Throttle({ default: { ttl: HOUR, limit: 30 } })
+  @ApiOperation({ summary: 'Answer an information request (public; the number is the secret)' })
+  respond(@Param() p: ReferenceParam, @Body() dto: RespondDto) {
+    return this.service.respond(p.reference, dto);
+  }
+
+  @Get()
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  list(@Request() req: Req) {
+    return this.service.list(req.user.tenantId);
+  }
+
+  @Get('stats')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  stats(@Request() req: Req) {
+    return this.service.stats(req.user.tenantId);
+  }
+
+  @Get(':id')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  get(@Request() req: Req, @Param('id') id: string) {
+    return this.service.get(req.user.tenantId, id);
+  }
+
+  @Post(':id/decision')
+  @HttpCode(200)
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.CITY_MANAGER, UserRole.OWNER)
+  @ApiOperation({ summary: 'Record the decision of a person' })
+  decide(@Request() req: Req, @Param('id') id: string, @Body() dto: DecisionDto) {
+    return this.service.decide(req.user.tenantId, id, req.user.userId, dto);
+  }
+
+  @Post(':id/recheck')
+  @HttpCode(200)
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.CITY_MANAGER, UserRole.OWNER)
+  recheck(@Request() req: Req, @Param('id') id: string) {
+    return this.service.recheck(req.user.tenantId, id);
+  }
+}

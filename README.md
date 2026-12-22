@@ -1,98 +1,46 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# CityPulse API
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+Server for [CityPulse](https://citypulse-innova.vercel.app): NestJS, Prisma, PostgreSQL, Redis.
+Live health check: https://citypulse-api.finmozg.com/api/v1/health
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+## What it does
 
-## Description
+- **Permits** (`src/permits`): a public application, a completeness and zoning check with by-law clauses, a staff queue, a decision made by a person, and a status page by reference number.
+- **Resident reports** (`src/reports311`, `src/work-orders`): report, routing to a department, a work order, and a resolution note the resident can read.
+- **Demo cities** (`src/demo`): every visitor gets a private tenant with sample data. It is deleted after 24 hours.
+- Assets, alerts, capital projects, PDF and Excel exports, audit log.
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+## How the permit check works
 
-## Project setup
+1. `permit-rules.ts` holds the City of Vaughan rules (By-law 001-2021, R3 zone) with clauses and links.
+2. `findNumbers` finds every length, percentage and parking count in the text, in digits or words, and converts feet, inches and centimetres. Ranges and "20 x 30 ft" sizes are left out.
+3. A language model says what each found number describes. `assignNumbers` ignores anything that is not in the list, so the model cannot supply a number. The height of a shed, garage or fence is never taken for the house.
+4. `runCheck` compares the numbers with the by-law. This step is plain code.
+5. Missing or contradictory numbers are marked for a person. The check never changes the application status.
+
+If the model is unavailable or the daily limit is reached, steps 4 and 5 still run on the numbers typed into the form.
+
+## Run locally
 
 ```bash
-$ npm install
+docker compose up -d          # PostgreSQL and Redis
+npm ci
+npx prisma generate && npx prisma db push
+npm run start:dev             # http://localhost:3096/api/v1
+npm test
 ```
 
-## Compile and run the project
+| Variable | Meaning |
+| --- | --- |
+| `DATABASE_URL`, `JWT_SECRET` | required |
+| `REDIS_HOST`, `REDIS_PORT` | job queue for report exports |
+| `CORS_ORIGIN` | allowed web origins, comma separated |
+| `GROQ_API_KEY`, `NVIDIA_API_KEY` | model providers, tried in this order; both optional |
+| `AI_DAILY_LIMIT` | model calls per day, default 200: Groq allows 100 free requests a day, then the free NVIDIA fallback answers |
+| `API_PROXY_KEY` | shared with the site: lets it pass the visitor's address for the rate limits |
+| `AGENT_CRON` | `on` refreshes agent findings every 15 minutes |
+| `SEED_ADMIN_PASSWORD` | required only by `prisma db seed` |
 
-```bash
-# development
-$ npm run start
+## Limits
 
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
-```
-
-## Run tests
-
-```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
-```
-
-## Deployment
-
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
-
-```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
-```
-
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+One rule set is loaded (Vaughan, R3, minor variance). Uploaded drawings are not read: the applicant types the numbers and ticks the documents. No email is sent.

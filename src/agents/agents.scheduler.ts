@@ -24,11 +24,12 @@ export class AgentsScheduler {
     private prisma: PrismaService,
   ) {}
 
-  /** Run every 15 minutes */
+  /** Every 15 minutes, for real tenants only and only when AGENT_CRON=on. */
   @Cron('0 */15 * * * *')
   async refreshAllAgents() {
+    if (process.env.AGENT_CRON !== 'on') return;
     this.logger.log('Scheduled agent refresh started');
-    const tenants = await this.prisma.tenant.findMany({ select: { id: true } });
+    const tenants = await this.prisma.tenant.findMany({ where: { demo: false }, select: { id: true } });
 
     for (const tenant of tenants) {
       for (const agentKey of AGENT_KEYS) {

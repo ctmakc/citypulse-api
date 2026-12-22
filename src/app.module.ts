@@ -28,6 +28,10 @@ import { TrafficModule } from './traffic/traffic.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { ReportsModule } from './reports/reports.module';
 import { ImportModule } from './import/import.module';
+import { ContactModule } from './contact/contact.module';
+import { DemoModule } from './demo/demo.module';
+import { PermitsModule } from './permits/permits.module';
+import { clientIp, type ClientRequest } from './common/client-ip';
 import { NotificationsModule } from './notifications/notifications.module';
 
 /**
@@ -46,6 +50,11 @@ export class HealthAwareThrottlerGuard extends ThrottlerGuard {
     // Matches /health, /api/v1/health, /api/v1/health/ready, /api/v1/health/live
     if (/(^|\/)health(\/|\?|$)/.test(url)) return true;
     return super.shouldSkip(context);
+  }
+
+  /** Counts requests per visitor, also when they come through the site's own /api. */
+  protected async getTracker(req: ClientRequest): Promise<string> {
+    return clientIp(req, process.env.API_PROXY_KEY);
   }
 }
 
@@ -76,6 +85,9 @@ export class HealthAwareThrottlerGuard extends ThrottlerGuard {
     ReportsModule,
     ImportModule,
     NotificationsModule,
+    PermitsModule,
+    DemoModule,
+    ContactModule,
     AuditModule,
     HealthModule,
     QueueModule.register(),
