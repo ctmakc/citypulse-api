@@ -17,6 +17,7 @@ import {
   ApiOperation,
   ApiParam,
 } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { UserRole } from '@prisma/client';
 
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -67,6 +68,7 @@ export class Reports311Controller {
   // `track` segment is matched before the `:id` wildcard. No auth: the
   // trackingCode itself is the secret. Returns safe fields only.
   @Get('track/:code')
+  @Throttle({ default: { ttl: 60_000, limit: 60 } })
   @ApiOperation({
     summary: 'Track a 311 report by its tracking code (public — no auth)',
     description:
@@ -90,6 +92,7 @@ export class Reports311Controller {
   // ─── Public route (tenant-scoped via query param) ────────────────────────
 
   @Post()
+  @Throttle({ default: { ttl: 3_600_000, limit: 30 } })
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
     summary: 'Submit a 311 report (public — no auth required)',

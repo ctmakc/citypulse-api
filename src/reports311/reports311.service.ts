@@ -1,6 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReportStatus, Severity, Report311 } from '@prisma/client';
+import { publicCode } from '../common/codes';
+import { assertOpenTenant } from '../tenants/open-tenant';
 import { CreateReport311Dto } from './dto/create-report311.dto';
 import {
   PaginatedResult,
@@ -31,13 +33,6 @@ const CATEGORY_DEPARTMENT: Record<string, string> = {
   Pollution: 'Environment',
   Noise: 'Bylaw',
 };
-
-function generateTrackingCode(): string {
-  const prefix = '311';
-  const ts = Date.now().toString(36).toUpperCase();
-  const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
-  return `${prefix}-${ts}-${rand}`;
-}
 
 function calculateSlaDeadline(severity: Severity): Date {
   const hours = SLA_HOURS[severity] ?? SLA_HOURS.LOW;
@@ -119,12 +114,11 @@ export class Reports311Service {
    * Public citizen lookup by trackingCode (no auth, NOT tenant-scoped — the
    * code itself is the secret). Returns only non-sensitive fields safe to show
    * an anonymous reporter: status, category, coarse location, timestamps.
-   * Deliberately omits submitter email, description, photo, exact lat/lng and
-   * internal routing/SLA data.
+   * Deliberately omits submitter email, description, photo and exact lat/lng.
    */
   async trackByCode(trackingCode: string) {
     const report = await this.prisma.report311.findUnique({
-      where: { trackingCode },
+      where: { trackingCode: trackingCode.trim().toUpperCase() },
       select: {
         trackingCode: true,
         status: true,
@@ -133,6 +127,9 @@ export class Reports311Service {
         createdAt: true,
         updatedAt: true,
         resolvedAt: true,
+        department: true,
+        slaDeadline: true,
+        resolutionNote: true,
       },
     });
     if (!report) {
@@ -155,10 +152,11 @@ export class Reports311Service {
 
   async create(dto: CreateReport311Dto) {
     const severity = dto.severity ?? Severity.LOW;
-    const trackingCode = generateTrackingCode();
+    await assertOpenTenant(this.prisma, dto.tenantId);
+    const trackingCode = publicCode('311');
     const slaDeadline = calculateSlaDeadline(severity);
 
-    return this.prisma.report311.create({
+    const created = await this.prisma.report311.create({
       data: {
         tenantId: dto.tenantId,
         category: dto.category,
@@ -174,6 +172,8 @@ export class Reports311Service {
         status: ReportStatus.NEW,
       },
     });
+    // Public response: only what the resident needs.
+    return { trackingCode: created.trackingCode, status: created.status };
   }
 
   async updateStatus(
@@ -256,18 +256,37 @@ export class Reports311Service {
     };
   }
 
+  /**
+   * Send a report to its department and open the work order the crew will
+   * close. Repeating the call changes nothing: one report, one open order.
+   */
   async route(tenantId: string, id: string) {
     const report = await this.findById(tenantId, id);
-    const department =
-      CATEGORY_DEPARTMENT[report.category] ?? 'General Services';
+    if (report.status !== ReportStatus.NEW && report.status !== ReportStatus.ROUTING) {
+      throw new ConflictException('This report is already with a department');
+    }
+    const department = CATEGORY_DEPARTMENT[report.category] ?? 'General Services';
 
-    return this.prisma.report311.update({
-      where: { id },
-      data: {
-        department,
-        status: ReportStatus.ASSIGNED,
-      },
-    });
+    const [updated] = await this.prisma.$transaction([
+      this.prisma.report311.update({
+        where: { id },
+        data: { department, status: ReportStatus.ASSIGNED },
+      }),
+      this.prisma.workOrder.create({
+        data: {
+          tenantId,
+          reportId: id,
+          title: `${report.category}: ${report.location}`,
+          description: report.description,
+          department,
+          priority: report.severity,
+          status: 'ASSIGNED',
+          source: 'Resident report',
+          dueDate: report.slaDeadline,
+        },
+      }),
+    ]);
+    return updated;
   }
 
   async getMapPoints(tenantId: string): Promise<MapPoint[]> {

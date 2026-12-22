@@ -1,4 +1,5 @@
 import {
+  ForbiddenException,
   BadRequestException,
   ConflictException,
   Injectable,
@@ -114,10 +115,8 @@ export class AuthService {
    * - Duplicate email within the same tenant is rejected.
    *
    * Role assignment is only honored when `allowRoleAssignment` is true (the
-   * privileged /auth/register/admin route). On the open route the client-supplied
-   * `dto.role` is ignored so a self-registering user can never elevate their own
-   * role (e.g. to SUPER_ADMIN/OWNER); they always get READ_ONLY. The single
-   * exception is the first user of an empty tenant, who bootstraps as OWNER.
+   * privileged /auth/register/admin route). The open route works only for the
+   * first user of an empty tenant, who bootstraps as OWNER; afterwards it is 403.
    */
   async register(
     dto: RegisterDto,
@@ -153,12 +152,13 @@ export class AuthService {
     const userCount = await this.prisma.user.count({
       where: { tenantId: dto.tenantId },
     });
+    if (userCount > 0 && !allowRoleAssignment) {
+      throw new ForbiddenException('Ask the city administrator for an account');
+    }
     const role: UserRole =
       userCount === 0
         ? UserRole.OWNER
-        : allowRoleAssignment
-          ? (dto.role ?? UserRole.READ_ONLY)
-          : UserRole.READ_ONLY;
+        : (dto.role ?? UserRole.READ_ONLY);
 
     const created = await this.prisma.user.create({
       data: {

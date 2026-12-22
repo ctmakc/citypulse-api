@@ -1,9 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateWorkOrderDto } from './dto/create-work-order.dto';
 import { UpdateWorkOrderDto } from './dto/update-work-order.dto';
 import { WorkOrderFiltersDto } from './dto/work-order-filters.dto';
-import { Priority, WorkOrderStatus } from '@prisma/client';
+import { Priority, ReportStatus, WorkOrderStatus } from '@prisma/client';
 import {
   clampLimit,
   decodeCursor,
@@ -86,15 +86,50 @@ export class WorkOrdersService {
     });
   }
 
-  async complete(tenantId: string, id: string) {
-    await this.findById(tenantId, id);
-    return this.prisma.workOrder.update({
-      where: { id },
-      data: {
-        status: WorkOrderStatus.COMPLETED,
-        completedAt: new Date(),
-      },
-    });
+  /**
+   * Close a work order. If it came from a resident's report, the report is
+   * resolved in the same transaction and the note becomes visible to them.
+   */
+  async complete(tenantId: string, id: string, note?: string) {
+    const wo = await this.findById(tenantId, id);
+    if (wo.status === WorkOrderStatus.COMPLETED || wo.status === WorkOrderStatus.CANCELLED) {
+      throw new ConflictException('This work order is already closed');
+    }
+    const now = new Date();
+    const [updated] = await this.prisma.$transaction([
+      this.prisma.workOrder.update({
+        where: { id },
+        data: { status: WorkOrderStatus.COMPLETED, completedAt: now, completionNote: note },
+      }),
+      ...(wo.reportId
+        ? [
+            this.prisma.report311.updateMany({
+              where: { id: wo.reportId, tenantId },
+              data: { status: ReportStatus.RESOLVED, resolvedAt: now, resolutionNote: note },
+            }),
+          ]
+        : []),
+    ]);
+    return updated;
+  }
+
+  /** Crew has started: the resident sees "in progress". */
+  async start(tenantId: string, id: string) {
+    const wo = await this.findById(tenantId, id);
+    const open: WorkOrderStatus[] = ['NEW', 'ASSIGNED', 'SCHEDULED'];
+    if (!open.includes(wo.status)) throw new ConflictException('Work has already started');
+    const [updated] = await this.prisma.$transaction([
+      this.prisma.workOrder.update({ where: { id }, data: { status: 'IN_PROGRESS' } }),
+      ...(wo.reportId
+        ? [
+            this.prisma.report311.updateMany({
+              where: { id: wo.reportId, tenantId },
+              data: { status: ReportStatus.IN_PROGRESS },
+            }),
+          ]
+        : []),
+    ]);
+    return updated;
   }
 
   async getStats(tenantId: string) {

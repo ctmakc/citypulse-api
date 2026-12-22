@@ -65,7 +65,7 @@ export class ImportController {
       ],
     },
   })
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 2_000_000 } }))
   async importAssets(
     @Request() req: any,
     @UploadedFile() file?: Express.Multer.File,

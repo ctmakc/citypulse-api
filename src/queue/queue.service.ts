@@ -153,12 +153,14 @@ export class QueueService {
   async getJobState(
     queueName: string,
     id: string,
+    tenantId: string,
   ): Promise<JobStateView | null> {
     const queue = this.queueByName(queueName);
     if (!queue) return null;
     try {
       const job = await this.withTimeout(queue.getJob(id));
-      if (!job) return null;
+      // Job ids are sequential: another tenant's job looks like a missing one.
+      if (!job || (job.data as { tenantId?: string })?.tenantId !== tenantId) return null;
       const state = (await this.withTimeout(job.getState()).catch(
         () => 'unknown',
       )) as

@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ReportStatus } from '@prisma/client';
 import { Reports311Service } from './reports311.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -12,6 +12,8 @@ function buildPrismaMock() {
       update: jest.fn(),
       count: jest.fn(),
     },
+    workOrder: { create: jest.fn() },
+    $transaction: jest.fn((ops: Promise<unknown>[]) => Promise.all(ops)),
   };
 }
 
@@ -46,6 +48,7 @@ describe('Reports311Service', () => {
           id: 'r-1',
           tenantId: 'tenant-1',
           category,
+          status: ReportStatus.NEW,
         });
         prisma.report311.update.mockImplementation(({ data }: any) =>
           Promise.resolve({ id: 'r-1', ...data }),
@@ -65,6 +68,7 @@ describe('Reports311Service', () => {
         id: 'r-2',
         tenantId: 'tenant-1',
         category: 'Aliens landed',
+        status: ReportStatus.NEW,
       });
       prisma.report311.update.mockImplementation(({ data }: any) =>
         Promise.resolve({ id: 'r-2', ...data }),
@@ -77,6 +81,23 @@ describe('Reports311Service', () => {
         data: { department: 'General Services', status: ReportStatus.ASSIGNED },
       });
     });
+  });
+
+  it('route() opens one work order and refuses to open a second', async () => {
+    const report = {
+      id: 'r-1', tenantId: 'tenant-1', category: 'Pothole', location: 'Vine St',
+      severity: 'HIGH', status: ReportStatus.NEW as ReportStatus,
+    };
+    prisma.report311.findFirst.mockImplementation(() => Promise.resolve(report));
+    await service.route('tenant-1', 'r-1');
+    expect(prisma.workOrder.create).toHaveBeenCalledTimes(1);
+    expect(prisma.workOrder.create.mock.calls[0][0].data).toMatchObject({
+      reportId: 'r-1', department: 'Public Works', priority: 'HIGH',
+    });
+
+    report.status = ReportStatus.ASSIGNED;
+    await expect(service.route('tenant-1', 'r-1')).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.workOrder.create).toHaveBeenCalledTimes(1);
   });
 
   describe('trackByCode()', () => {

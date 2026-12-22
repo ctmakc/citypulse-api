@@ -17,6 +17,9 @@ model Tenant {
   population  Int?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
+  /// Private demo city created for one visitor; purged after expiresAt.
+  demo        Boolean   @default(false)
+  expiresAt   DateTime?
 
   users       User[]
   assets      Asset[]
@@ -25,6 +28,9 @@ model Tenant {
   projects    CapitalProject[]
   agents      AgentRun[]
   workOrders  WorkOrder[]
+  permits     PermitApplication[]
+
+  @@index([demo, expiresAt])
 }
 
 enum TenantType {
@@ -193,6 +199,12 @@ model Report311 {
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   resolvedAt     DateTime?
+  /// What the crew did. Shown to the resident on the tracking page.
+  resolutionNote String?
+
+  workOrders     WorkOrder[]
+
+  @@index([tenantId, createdAt])
 }
 
 enum ReportStatus {
@@ -240,8 +252,11 @@ model WorkOrder {
   status      WorkOrderStatus @default(NEW)
   assignee    String?
   source      String?
+  reportId    String?
+  report      Report311?      @relation(fields: [reportId], references: [id])
   dueDate     DateTime?
   completedAt DateTime?
+  completionNote String?
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
 }
@@ -309,4 +324,67 @@ model AuditLog {
 
   @@index([tenantId, createdAt])
   @@index([entity, entityId])
+}
+
+enum PermitStatus {
+  SUBMITTED
+  INFO_REQUESTED
+  APPROVED
+  DECLINED
+}
+
+enum PermitCheckStatus {
+  PENDING
+  DONE
+  UNAVAILABLE
+  LIMIT
+  SAMPLE
+}
+
+model PermitApplication {
+  id            String   @id @default(uuid())
+  tenantId      String
+  tenant        Tenant   @relation(fields: [tenantId], references: [id])
+  /// Random, unguessable. The applicant's only key to the application.
+  reference     String   @unique
+  sample        Boolean  @default(false)
+  applicantName String
+  address       String
+  proposal      String
+  documents     String[]
+  septic        Boolean  @default(false)
+  condo         Boolean  @default(false)
+  /// Numbers typed by the applicant, keyed by measurement name.
+  measurements  Json
+  status        PermitStatus      @default(SUBMITTED)
+  checkStatus   PermitCheckStatus @default(PENDING)
+  /// Result of the completeness + zoning check (see permits/permit-check.ts).
+  check         Json?
+  decisionNote  String?
+  decidedBy     String?
+  decidedAt     DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  events        PermitEvent[]
+
+  @@index([tenantId, createdAt])
+}
+
+model PermitEvent {
+  id            String   @id @default(uuid())
+  applicationId String
+  application   PermitApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  type          String
+  actor         String
+  note          String?
+  createdAt     DateTime @default(now())
+
+  @@index([applicationId, createdAt])
+}
+
+/// Daily counter of language-model calls (hard cap on the free quota).
+model AiUsage {
+  day   String @id
+  count Int    @default(0)
 }

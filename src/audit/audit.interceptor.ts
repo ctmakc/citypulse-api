@@ -57,7 +57,7 @@ export class AuditInterceptor implements NestInterceptor {
       const user = req?.user;
       const tenantId: string =
         user?.tenantId ||
-        (req?.headers?.['x-tenant-id'] as string) ||
+        (typeof req?.body?.tenantId === 'string' && req.body.tenantId) ||
         req?.tenantId ||
         DEFAULT_TENANT;
 

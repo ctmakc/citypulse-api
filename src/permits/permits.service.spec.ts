@@ -1,0 +1,86 @@
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import { AiLimitError, AiUnavailableError, type AiService } from '../ai/ai.service';
+import type { PrismaService } from '../prisma/prisma.service';
+import { PermitsService } from './permits.service';
+
+const APP = {
+  id: 'p-1', tenantId: 't-1', reference: 'MV-AAAA-BBBB-CCCC', status: 'SUBMITTED', checkStatus: 'PENDING',
+  applicantName: 'Pat Example', address: '1 Test St', proposal: 'The addition leaves 4.8 m to the rear lot line.',
+  documents: [], septic: false, condo: false, measurements: {}, events: [],
+};
+
+function setup() {
+  const prisma = {
+    tenant: { findUnique: jest.fn() },
+    user: { findUnique: jest.fn().mockResolvedValue({ name: 'Demo clerk' }) },
+    permitEvent: { create: jest.fn(), count: jest.fn().mockResolvedValue(0) },
+    permitApplication: {
+      create: jest.fn(), findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn(),
+      updateMany: jest.fn(), findUniqueOrThrow: jest.fn(),
+    },
+  };
+  const ai = { completeJson: jest.fn() };
+  const service = new PermitsService(prisma as unknown as PrismaService, ai as unknown as AiService);
+  return { prisma, ai, service };
+}
+
+describe('PermitsService', () => {
+  it('refuses an unknown or expired city', async () => {
+    const { prisma, service } = setup();
+    const dto = { tenantId: 'x', applicantName: 'a', address: 'b', proposal: 'c', documents: [] };
+    prisma.tenant.findUnique.mockResolvedValue(null);
+    await expect(service.submit(dto)).rejects.toBeInstanceOf(NotFoundException);
+    prisma.tenant.findUnique.mockResolvedValue({ expiresAt: new Date(0) });
+    await expect(service.submit(dto)).rejects.toMatchObject({ status: 410 });
+    expect(prisma.permitApplication.create).not.toHaveBeenCalled();
+  });
+
+  it('public tracking hides the name and internal ids', async () => {
+    const { prisma, service } = setup();
+    prisma.permitApplication.findUnique.mockResolvedValue(APP);
+    const view = JSON.stringify(await service.track(' mv-aaaa-bbbb-cccc '));
+    expect(prisma.permitApplication.findUnique.mock.calls[0][0].where).toEqual({ reference: APP.reference });
+    for (const secret of ['Pat Example', 'p-1', 't-1']) expect(view).not.toContain(secret);
+  });
+
+  it('does not open an application of another city', async () => {
+    const { prisma, service } = setup();
+    prisma.permitApplication.findFirst.mockResolvedValue(null);
+    await expect(service.get('t-2', 'p-1')).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.permitApplication.findFirst.mock.calls[0][0].where).toEqual({ id: 'p-1', tenantId: 't-2' });
+  });
+
+  it('a decision is made once', async () => {
+    const { prisma, service } = setup();
+    prisma.permitApplication.findFirst.mockResolvedValue(APP);
+    prisma.permitApplication.updateMany.mockResolvedValue({ count: 0 });
+    await expect(service.decide('t-1', 'p-1', 'u', { decision: 'APPROVED', note: 'again' })).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.permitEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('the check never changes the application status', async () => {
+    const { prisma, ai, service } = setup();
+    ai.completeJson.mockResolvedValue({
+      json: { values: { rearYardM: { value: 4.8, quote: 'leaves 4.8 m to the rear lot line' } }, summary: 'Approve it.', status: 'APPROVED' },
+      provider: 'Groq', model: 'm',
+    });
+    await service.check(APP as never);
+    const { data } = prisma.permitApplication.update.mock.calls[0][0];
+    expect(Object.keys(data).sort()).toEqual(['check', 'checkStatus']);
+    expect(data.checkStatus).toBe('DONE');
+    expect(data.check.rules[0]).toMatchObject({ id: 'Z-01', result: 'fail', valueFrom: 'text' });
+  });
+
+  it.each([
+    ['UNAVAILABLE', new AiUnavailableError('down')],
+    ['LIMIT', new AiLimitError('limit')],
+  ])('still checks by the by-law when the model is %s', async (expected, error) => {
+    const { prisma, ai, service } = setup();
+    ai.completeJson.mockRejectedValue(error);
+    await service.check({ ...APP, measurements: { rearYardM: 4.8 } } as never);
+    const { data } = prisma.permitApplication.update.mock.calls[0][0];
+    expect(data.checkStatus).toBe(expected);
+    expect(data.check.rules[0]).toMatchObject({ result: 'fail', valueFrom: 'form' });
+    expect(data.check.model).toBeNull();
+  });
+});

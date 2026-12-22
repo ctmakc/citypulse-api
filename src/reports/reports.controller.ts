@@ -116,6 +116,7 @@ export class ReportsController {
   @ApiParam({ name: 'jobId', description: 'Bull job id, or sync:<file>' })
   async status(
     @Param('jobId') jobId: string,
+    @CurrentUser() user: JwtPayload,
   ): Promise<{ state: string; url?: string; files?: string[] }> {
     // Synchronous-fallback "jobs" encode the produced file in the id.
     if (jobId.startsWith('sync:')) {
@@ -130,7 +131,8 @@ export class ReportsController {
       this.logger.warn(`getJob failed: ${(err as Error).message}`);
       return { state: 'unknown' };
     }
-    if (!job) {
+    // Job ids are sequential: never confirm another tenant's job.
+    if (!job || (job.data as ReportGenerationJobData).tenantId !== user.tenantId) {
       throw new NotFoundException(`Report job ${jobId} not found`);
     }
 
