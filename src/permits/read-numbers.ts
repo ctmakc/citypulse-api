@@ -132,7 +132,7 @@ export function assignNumbers(raw: unknown, numbers: Candidate[]): ExtractedValu
   if (!Array.isArray(raw)) return out;
   for (const { key } of ZONING_RULES) {
     const picked = numbers.filter((c, i) => {
-      const named = raw.some((r) => r && typeof r === 'object' && (r as { n?: unknown }).n === i + 1 && (r as { is?: unknown }).is === key);
+      const named = raw.some((r) => r && typeof r === 'object' && Number((r as { n?: unknown }).n) === i + 1 && (r as { is?: unknown }).is === key);
       const [min, max] = RANGE[key];
       if (!named || c.kind !== KIND[key] || c.value < min || c.value > max) return false;
       return !(key === 'heightM' && OTHER_STRUCTURE.test(c.clause) && !HOUSE.test(c.clause));
@@ -144,6 +144,18 @@ export function assignNumbers(raw: unknown, numbers: Candidate[]): ExtractedValu
     out[key] = { value, quote, ...(original ? { original } : {}), ...(approximate ? { approximate } : {}) };
   }
   return out;
+}
+
+/** True when the model said something about every number. Otherwise "no number found" would be untrue. */
+export function readsEveryNumber(raw: unknown, numbers: Candidate[]): boolean {
+  if (!numbers.length) return true;
+  if (!Array.isArray(raw)) return false;
+  const said = new Set(
+    raw
+      .filter((r) => r && typeof r === 'object' && typeof (r as { is?: unknown }).is === 'string')
+      .map((r) => Number((r as { n?: unknown }).n)),
+  );
+  return numbers.every((_, i) => said.has(i + 1));
 }
 
 /** What the model sees: the description and the numbers the code found in it. */

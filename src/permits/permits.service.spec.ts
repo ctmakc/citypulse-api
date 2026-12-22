@@ -87,6 +87,27 @@ describe('PermitsService', () => {
     expect(data.check.rules[0]).toMatchObject({ id: 'Z-01', result: 'fail', valueFrom: 'text' });
   });
 
+  it('asks once more when the model skips a number', async () => {
+    const { prisma, ai, service } = setup();
+    const full = { json: { numbers: [{ n: '1', is: 'rearYardM' }], summary: 's' }, provider: 'NVIDIA', model: 'm' };
+    ai.completeJson.mockResolvedValueOnce({ ...full, json: { summary: 's' } }).mockResolvedValueOnce(full);
+    await service.check(APP as never);
+    const { data } = prisma.permitApplication.update.mock.calls[0][0];
+    expect(ai.completeJson).toHaveBeenCalledTimes(2);
+    expect(data.checkStatus).toBe('DONE');
+    expect(data.check.rules[0]).toMatchObject({ result: 'fail', valueFrom: 'text' });
+  });
+
+  it('says the description was not read when the second answer is incomplete too', async () => {
+    const { prisma, ai, service } = setup();
+    ai.completeJson.mockResolvedValue({ json: { numbers: [], summary: 's' }, provider: 'NVIDIA', model: 'm' });
+    await service.check(APP as never);
+    const { data } = prisma.permitApplication.update.mock.calls[0][0];
+    expect(ai.completeJson).toHaveBeenCalledTimes(2);
+    expect(data.checkStatus).toBe('UNAVAILABLE');
+    expect(data.check.model).toBeNull();
+  });
+
   it.each([
     ['UNAVAILABLE', new AiUnavailableError('down')],
     ['LIMIT', new AiLimitError('limit')],
