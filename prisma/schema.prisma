@@ -388,3 +388,15 @@ model AiUsage {
   day   String @id
   count Int    @default(0)
 }
+
+/// Message from the public contact form.
+model ContactMessage {
+  id           String   @id @default(uuid())
+  name         String
+  email        String
+  organization String?
+  details      Json
+  createdAt    DateTime @default(now())
+
+  @@index([createdAt])
+}

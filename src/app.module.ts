@@ -28,6 +28,7 @@ import { TrafficModule } from './traffic/traffic.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { ReportsModule } from './reports/reports.module';
 import { ImportModule } from './import/import.module';
+import { ContactModule } from './contact/contact.module';
 import { DemoModule } from './demo/demo.module';
 import { PermitsModule } from './permits/permits.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -80,6 +81,7 @@ export class HealthAwareThrottlerGuard extends ThrottlerGuard {
     NotificationsModule,
     PermitsModule,
     DemoModule,
+    ContactModule,
     AuditModule,
     HealthModule,
     QueueModule.register(),
