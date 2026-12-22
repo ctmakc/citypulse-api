@@ -37,6 +37,7 @@ npm test
 | `CORS_ORIGIN` | allowed web origins, comma separated |
 | `GROQ_API_KEY`, `NVIDIA_API_KEY` | model providers, tried in this order; both optional |
 | `AI_DAILY_LIMIT` | model calls per day, default 200: Groq allows 100 free requests a day, then the free NVIDIA fallback answers |
+| `API_PROXY_KEY` | shared with the site: lets it pass the visitor's address for the rate limits |
 | `AGENT_CRON` | `on` refreshes agent findings every 15 minutes |
 | `SEED_ADMIN_PASSWORD` | required only by `prisma db seed` |
 
