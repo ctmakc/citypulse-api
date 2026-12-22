@@ -1,0 +1,8 @@
+# Release without building on the server: reuse the dependencies of the previous
+# image and copy in dist/ and the Prisma client built elsewhere (see README).
+# Only valid while package-lock.json is unchanged.
+ARG BASE
+FROM ${BASE}
+COPY --chown=nestjs:nodejs dist ./dist
+COPY --chown=nestjs:nodejs prisma ./prisma
+COPY --chown=nestjs:nodejs node_modules/.prisma ./node_modules/.prisma
