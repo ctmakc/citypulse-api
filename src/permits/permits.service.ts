@@ -21,6 +21,10 @@ import {
 const FINAL: PermitStatus[] = ['APPROVED', 'DECLINED'];
 const MAX_MODEL_CHECKS_PER_TENANT = 12;
 
+/** The DTO instance carries every optional field as undefined; those must not erase earlier numbers. */
+const stated = (m: object | undefined) =>
+  Object.fromEntries(Object.entries(m ?? {}).filter(([, v]) => v !== undefined));
+
 const asJson = (v: unknown) => v as Prisma.InputJsonValue;
 
 @Injectable()
@@ -93,7 +97,7 @@ export class PermitsService {
         status: 'SUBMITTED',
         checkStatus: 'PENDING',
         documents: [...new Set([...app.documents, ...(dto.documents ?? [])])],
-        measurements: asJson({ ...(app.measurements as object), ...dto.measurements }),
+        measurements: asJson({ ...(app.measurements as object), ...stated(dto.measurements) }),
       },
     });
     if (!changed.count) {

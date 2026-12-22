@@ -53,7 +53,8 @@ try {
 
   assert.equal((await call('POST', `/permits/${mine.id}/decision`, { ...A, body: { decision: 'INFO_REQUESTED', note: 'test: send the Tree Declaration Form' } })).status, 200);
   assert.equal((await call('GET', `/permits/track/${ref}`)).json.decisionNote, 'test: send the Tree Declaration Form');
-  assert.equal((await call('POST', `/permits/track/${ref}/respond`, { body: { message: 'test: attached', documents: ['D-07'] } })).status, 200);
+  assert.equal((await call('POST', `/permits/track/${ref}/respond`, { body: { message: 'test: attached', documents: ['D-07'], measurements: { frontLandscapePct: 55 } } })).status, 200);
+  assert.deepEqual((await call('GET', `/permits/${mine.id}`, A)).json.measurements, { sideYardM: 1.25, frontLandscapePct: 55 });
   ok('information request reaches the applicant and the answer comes back');
   assert.equal((await call('POST', `/permits/${mine.id}/decision`, { ...A, body: { decision: 'APPROVED', note: 'test: approved with conditions' } })).status, 200);
   assert.equal((await call('POST', `/permits/${mine.id}/decision`, { ...A, body: { decision: 'DECLINED', note: 'test: second' } })).status, 409);

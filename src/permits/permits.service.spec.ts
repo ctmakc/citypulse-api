@@ -1,6 +1,7 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { AiLimitError, AiUnavailableError, type AiService } from '../ai/ai.service';
 import type { PrismaService } from '../prisma/prisma.service';
+import { MeasurementsDto } from './dto/permit.dto';
 import { PermitsService } from './permits.service';
 
 const APP = {
@@ -56,6 +57,21 @@ describe('PermitsService', () => {
     prisma.permitApplication.updateMany.mockResolvedValue({ count: 0 });
     await expect(service.decide('t-1', 'p-1', 'u', { decision: 'APPROVED', note: 'again' })).rejects.toBeInstanceOf(ConflictException);
     expect(prisma.permitEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('an answer with one number keeps the numbers given before', async () => {
+    const { prisma, ai, service } = setup();
+    ai.completeJson.mockRejectedValue(new AiUnavailableError('down'));
+    const app = { ...APP, status: 'INFO_REQUESTED', documents: ['D-01'], measurements: { sideYardM: 1.25 } };
+    prisma.permitApplication.findUnique.mockResolvedValue(app);
+    prisma.permitApplication.updateMany.mockResolvedValue({ count: 1 });
+    prisma.permitApplication.findUniqueOrThrow.mockResolvedValue(app);
+    const measurements = Object.assign(new MeasurementsDto(), { sideYardM: undefined, frontLandscapePct: 55 });
+    await service.respond(app.reference, { message: 'here', documents: ['D-07'], measurements });
+    expect(prisma.permitApplication.updateMany.mock.calls[0][0].data).toMatchObject({
+      documents: ['D-01', 'D-07'],
+      measurements: { sideYardM: 1.25, frontLandscapePct: 55 },
+    });
   });
 
   it('the check never changes the application status', async () => {
