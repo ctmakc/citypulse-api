@@ -126,7 +126,7 @@ export function buildReportPdf(input: PdfReportInput): Promise<Buffer> {
       .fillColor(INK)
       .font('Helvetica')
       .fontSize(13)
-      .text(`${safe(input.tenant.name)} · ${input.tenant.type}`, {
+      .text(safe(input.tenant.name), {
         continued: false,
       });
     doc
@@ -170,7 +170,7 @@ export function buildReportPdf(input: PdfReportInput): Promise<Buffer> {
             ),
           ),
           contentWidth,
-          'Climate-Linked Alerts',
+          'Water, air and weather alerts',
         );
         sectionPriorityActions(doc, input.actions, contentWidth);
         break;
@@ -222,7 +222,8 @@ function drawWordmark(doc: PDFKit.PDFDocument): void {
 }
 
 function sectionTitle(doc: PDFKit.PDFDocument, label: string): void {
-  ensureSpace(doc, 40);
+  ensureSpace(doc, 50);
+  doc.y += 8;
   doc
     .fillColor(ACCENT)
     .font('Helvetica-Bold')
@@ -587,7 +588,7 @@ function sectionEnvironment(
     doc
       .fillColor(MUTED)
       .font('Helvetica-Oblique')
-      .text('No environmental readings on record for this tenant.');
+      .text('No environmental readings on record for this city.');
     doc.moveDown(0.6);
     return;
   }
