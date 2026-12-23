@@ -7,7 +7,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { cleanStreet, parseHouse } from './address';
 import { ddl, finish } from './schema';
 
-const DATASET = 'https://ckan0.cf.opendata.inter.prod-toronto.ca/dataset/5da2e2e8-659e-4850-ae43-47b7f7ad6b62/resource';
+const DATASET =
+  'https://ckan0.cf.opendata.inter.prod-toronto.ca/dataset/5da2e2e8-659e-4850-ae43-47b7f7ad6b62/resource';
 const FILES = {
   record: `${DATASET}/05994276-0021-47e1-afa0-ca874733b98f/download/investigations.csv`,
   address: `${DATASET}/e951bde8-19ae-48aa-af5f-efb2cc52813a/download/addresses.csv`,
@@ -19,13 +20,28 @@ const LEAST_RECORDS = 60_000;
 const STALE_HOURS = 20;
 
 type Row = Record<string, string>;
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
 
 /** "Jul 31, 2026" -> 2026-07-31 */
 export function fileDate(s: string | undefined): string | null {
   const m = /^([A-Z][a-z]{2}) (\d{1,2}), (\d{4})$/.exec((s ?? '').trim());
   const month = m ? MONTHS.indexOf(m[1]) + 1 : 0;
-  return m && month ? `${m[3]}-${String(month).padStart(2, '0')}-${m[2].padStart(2, '0')}` : null;
+  return m && month
+    ? `${m[3]}-${String(month).padStart(2, '0')}-${m[2].padStart(2, '0')}`
+    : null;
 }
 
 export function toRecord(r: Row) {
@@ -77,7 +93,8 @@ export class BylawLoader implements OnApplicationBootstrap {
 
   /** Only the live server keeps the file fresh by itself; elsewhere run scripts/load-bylaw.ts. */
   onApplicationBootstrap() {
-    if (process.env.NODE_ENV === 'production') setTimeout(() => void this.refresh(), 20_000).unref();
+    if (process.env.NODE_ENV === 'production')
+      setTimeout(() => void this.refresh(), 20_000).unref();
   }
 
   /** The city replaces the file every day. Hourly check, so that a failed download is tried again soon. */
@@ -94,14 +111,18 @@ export class BylawLoader implements OnApplicationBootstrap {
       const n = await this.load();
       this.logger.log(`By-law investigation file loaded: ${n} entries`);
     } catch (err) {
-      this.logger.error(`By-law investigation file was not loaded, the previous copy stays: ${(err as Error).message}`);
+      this.logger.error(
+        `By-law investigation file was not loaded, the previous copy stays: ${(err as Error).message}`,
+      );
     } finally {
       this.busy = false;
     }
   }
 
   private async fresh(): Promise<boolean> {
-    const [t] = await this.prisma.$queryRawUnsafe<{ there: boolean }[]>(`SELECT to_regclass('bl.meta') IS NOT NULL AS there`);
+    const [t] = await this.prisma.$queryRawUnsafe<{ there: boolean }[]>(
+      `SELECT to_regclass('bl.meta') IS NOT NULL AS there`,
+    );
     if (!t.there) return false;
     const rows = await this.prisma.$queryRawUnsafe<unknown[]>(
       `SELECT 1 FROM bl.meta WHERE loaded_at > now() - interval '${STALE_HOURS} hours'`,
@@ -110,7 +131,8 @@ export class BylawLoader implements OnApplicationBootstrap {
   }
 
   async load(): Promise<number> {
-    const run = (sql: string, ...args: unknown[]) => this.prisma.$executeRawUnsafe(sql, ...args);
+    const run = (sql: string, ...args: unknown[]) =>
+      this.prisma.$executeRawUnsafe(sql, ...args);
     for (const sql of ddl('bl_new')) await run(sql);
     const at = await this.copy(FILES.record, toRecord, (json) =>
       run(
@@ -127,7 +149,10 @@ export class BylawLoader implements OnApplicationBootstrap {
       ),
     );
     await this.copy(FILES.defect, toDefect, (json) =>
-      run(`INSERT INTO bl_new.defect SELECT * FROM jsonb_to_recordset($1::jsonb) AS x(record_id bigint, text text, open boolean)`, json),
+      run(
+        `INSERT INTO bl_new.defect SELECT * FROM jsonb_to_recordset($1::jsonb) AS x(record_id bigint, text text, open boolean)`,
+        json,
+      ),
     );
     for (const sql of finish('bl_new')) await run(sql);
     await run(
@@ -135,8 +160,11 @@ export class BylawLoader implements OnApplicationBootstrap {
          (SELECT count(DISTINCT label)::int FROM bl_new.address) FROM bl_new.record`,
       at,
     );
-    const [{ records }] = await this.prisma.$queryRawUnsafe<{ records: number }[]>(`SELECT records FROM bl_new.meta`);
-    if (records < LEAST_RECORDS) throw new Error(`only ${records} entries in the download`);
+    const [{ records }] = await this.prisma.$queryRawUnsafe<
+      { records: number }[]
+    >(`SELECT records FROM bl_new.meta`);
+    if (records < LEAST_RECORDS)
+      throw new Error(`only ${records} entries in the download`);
     await this.prisma.$transaction([
       this.prisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS bl CASCADE`),
       this.prisma.$executeRawUnsafe(`ALTER SCHEMA bl_new RENAME TO bl`),
@@ -145,10 +173,16 @@ export class BylawLoader implements OnApplicationBootstrap {
   }
 
   /** Streams one CSV into the database in batches and returns the date the city last changed the file. */
-  private async copy(url: string, map: (r: Row) => object | null, insert: (json: string) => Promise<unknown>): Promise<string> {
+  private async copy(
+    url: string,
+    map: (r: Row) => object | null,
+    insert: (json: string) => Promise<unknown>,
+  ): Promise<string> {
     const res = await fetch(url, { signal: AbortSignal.timeout(300_000) });
     if (!res.ok || !res.body) throw new Error(`${url} answered ${res.status}`);
-    const rows = Readable.fromWeb(res.body as ReadableStream).pipe(parse({ columns: true, bom: true, relax_column_count: true }));
+    const rows = Readable.fromWeb(res.body as ReadableStream).pipe(
+      parse({ columns: true, bom: true, relax_column_count: true }),
+    );
     let batch: object[] = [];
     for await (const row of rows as AsyncIterable<Row>) {
       const item = map(row);
