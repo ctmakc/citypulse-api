@@ -1,5 +1,6 @@
 import { CONDITION_THEMES, REFUSAL_THEMES, workType } from './case-kinds';
 import { addressKey, bySize, countable, countThemes, departurePct, score, toStats, wilson, windowRows, type CandidateRow, type Outcome } from './cases.logic';
+import { runCheck } from '../permits/permit-check';
 import { failedStandards } from './from-check';
 import { usable } from './load-cases';
 
@@ -118,8 +119,34 @@ describe('question from a stored check', () => {
         { kind: 'lot_coverage', required: 50, proposed: 55, rule: 'max' },
         { kind: 'landscaping', required: 50, proposed: 40, rule: 'min' },
       ],
+      notes: [],
     });
   });
+  it('takes the zone and every failed standard from a real check of a corner lot in R5', () => {
+    const check = (kind: 'minor_variance' | 'new_house') =>
+      runCheck({
+        kind, documents: [], septic: false, condo: false, proposal: '', lot: { zone: 'R5', house: 'detached', corner: 'yes', exception: 'no' },
+        measurements: { rearYardM: 5, frontYardM: 3, exteriorSideYardM: 2.4, lotFrontageM: 6.5, lotAreaM2: 190 },
+      });
+    for (const kind of ['minor_variance', 'new_house'] as const) {
+      const { notes, ...asked } = failedStandards(check(kind));
+      expect(notes.map((n) => n.kind)).toEqual(['lot_frontage', 'lot_area']);
+      expect(notes[0].text).toContain('older lot');
+      expect(notes[0].url).toMatch(/^https:/);
+      expect(asked).toEqual({
+        city: 'Vaughan',
+        zone: 'R5',
+        variances: [
+          { kind: 'rear_yard', required: 7.5, proposed: 5, rule: 'min' },
+          { kind: 'front_yard', required: 4.5, proposed: 3, rule: 'min' },
+          { kind: 'exterior_side_yard', required: 4.5, proposed: 2.4, rule: 'min' },
+          { kind: 'lot_frontage', required: 7.5, proposed: 6.5, rule: 'min' },
+          { kind: 'lot_area', required: 225, proposed: 190, rule: 'min' },
+        ],
+      });
+    }
+  });
+
   it('is empty before the check has run', () => expect(failedStandards(null).variances).toEqual([]));
 });
 
