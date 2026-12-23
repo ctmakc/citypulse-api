@@ -61,7 +61,7 @@ describe('what the numbers describe', () => {
   it('compares feet and words with the by-law', () => {
     const r = runCheck({ documents: [], septic: false, condo: false, measurements: {}, proposal: text }, all);
     expect(r.rules.map((x) => `${x.proposed} ${x.result}`)).toEqual([
-      '5.64 m (18\'6") fail', '1.27 m (4\'2") pass', '52% fail', '9.6 m (thirty-one feet six inches) fail', '2 spaces pass', '45% fail',
+      '5.64 m (18\'6") review', '1.27 m (4\'2") pass', '52% fail', '9.6 m (thirty-one feet six inches) fail', '2 spaces pass', '45% fail',
     ]);
   });
 
