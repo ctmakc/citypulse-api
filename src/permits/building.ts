@@ -108,7 +108,7 @@ export function reviewTime(kind: BuildingKind): ReviewTime {
     days: suite ? 15 : 10,
     basis: 'Building Code, Div. C, 1.3.1.3',
     sourceUrl: CODE,
-    note: suite ? 'A house with one unit above another falls under 15 days as we read the table. The City has not confirmed this reading.' : null,
+    note: suite ? 'A house with one unit above another falls under 15 days as we read the table. Mississauga and Waterloo use 15 days as well. Vaughan has not confirmed this reading.' : null,
   };
 }
 

@@ -6,7 +6,7 @@ import {
   NotFoundException,
   type OnApplicationBootstrap,
 } from '@nestjs/common';
-import { PermitApplication, PermitStatus, Prisma } from '@prisma/client';
+import { PermitApplication, type PermitInspection, PermitStatus, Prisma } from '@prisma/client';
 import { AiLimitError, AiService } from '../ai/ai.service';
 import { publicCode } from '../common/codes';
 import { KIND_NAME, addBusinessDays, type Answers, type PermitKind } from './building';
@@ -22,6 +22,7 @@ import {
   type CheckResult,
   type Values,
 } from './permit-check';
+import { daysToChoose, stagesFor } from './inspections';
 import type { Lot } from './zones';
 import { zoningApplies } from './permit-rules';
 import { EXTRACTION_PROMPT, assignNumbers, byPosition, doubtSkipped, findNumbers, readingTask, skippedNumbers } from './read-numbers';
@@ -75,7 +76,7 @@ export class PermitsService implements OnApplicationBootstrap {
   async track(reference: string) {
     const app = await this.prisma.permitApplication.findUnique({
       where: { reference: reference.trim().toUpperCase() },
-      include: { events: { orderBy: { createdAt: 'asc' } }, files: { select: FILE_FIELDS, orderBy: { createdAt: 'asc' } } },
+      include: { events: { orderBy: { createdAt: 'asc' } }, files: { select: FILE_FIELDS, orderBy: { createdAt: 'asc' } }, inspections: { orderBy: { createdAt: 'asc' } } },
     });
     if (!app) throw new NotFoundException('No application with this reference number');
     return {
@@ -92,6 +93,7 @@ export class PermitsService implements OnApplicationBootstrap {
       createdAt: app.createdAt,
       updatedAt: app.updatedAt,
       files: app.files.map(publicFile),
+      ...this.site(app),
       events: app.events.map((e) => ({
         type: e.type,
         actor: e.actor,
@@ -139,13 +141,24 @@ export class PermitsService implements OnApplicationBootstrap {
     return { name: decisionFileName(app.reference), data };
   }
 
+  /** The stages of an approved building permit with the days to choose from, and the visits so far. */
+  private site(app: Pick<PermitApplication, 'kind' | 'status' | 'answers'> & { inspections: PermitInspection[] }) {
+    if (app.status !== 'APPROVED') return { stages: [], inspections: [] };
+    return {
+      stages: stagesFor(app.kind, (app.answers as Answers | null) ?? {}).map((s) => ({
+        id: s.id, name: s.name, items: s.items, clause: s.clause, sourceUrl: s.sourceUrl, days: s.days, daysClause: s.daysClause, sure: s.sure, choose: daysToChoose(s.days),
+      })),
+      inspections: app.inspections.map(({ applicationId: _applicationId, ...i }) => i),
+    };
+  }
+
   private async sentNames(applicationId: string, batch: string | undefined): Promise<string[]> {
     if (!batch) return [];
     return (await this.prisma.permitFile.findMany({ where: { applicationId, batch }, select: { name: true }, orderBy: { createdAt: 'asc' } })).map((f) => f.name);
   }
 
   /** One event in the history together with the letter it produces. Nothing is emailed. */
-  private async write(app: Pick<PermitApplication, 'id' | 'tenantId' | 'reference' | 'address' | 'createdAt' | 'kind'>, kind: LetterKind, type: string, actor: string, more: Parameters<typeof letter>[3], note?: string): Promise<void> {
+  async write(app: Pick<PermitApplication, 'id' | 'tenantId' | 'reference' | 'address' | 'createdAt' | 'kind'>, kind: LetterKind, type: string, actor: string, more: Parameters<typeof letter>[3], note?: string): Promise<void> {
     const city = (await this.prisma.tenant.findUniqueOrThrow({ where: { id: app.tenantId }, select: { name: true } })).name;
     await this.prisma.permitEvent.create({ data: { applicationId: app.id, type, actor, note, letter: asJson(letter(kind, app, city, more)) } });
   }
@@ -178,10 +191,10 @@ export class PermitsService implements OnApplicationBootstrap {
   async get(tenantId: string, id: string) {
     const app = await this.prisma.permitApplication.findFirst({
       where: { id, tenantId },
-      include: { events: { orderBy: { createdAt: 'asc' } }, files: { select: FILE_FIELDS, orderBy: { createdAt: 'asc' } } },
+      include: { events: { orderBy: { createdAt: 'asc' } }, files: { select: FILE_FIELDS, orderBy: { createdAt: 'asc' } }, inspections: { orderBy: { createdAt: 'asc' } }, reviews: { orderBy: { createdAt: 'asc' } } },
     });
     if (!app) throw new NotFoundException('Application not found');
-    return { ...app, files: app.files.map((f) => ({ ...publicFile(f), mime: f.mime })) };
+    return { ...app, ...this.site(app), files: app.files.map((f) => ({ ...publicFile(f), mime: f.mime })) };
   }
 
   async decide(tenantId: string, id: string, userId: string, dto: DecisionDto) {
