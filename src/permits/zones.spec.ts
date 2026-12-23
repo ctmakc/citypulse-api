@@ -60,6 +60,7 @@ describe('zones of By-law 001-2021', () => {
     expect(side({ zone: 'R4', house: 'detached' }, 0.6)).toBe('review');
     expect(side({ zone: 'R4', house: 'detached' }, 0.5)).toBe('fail');
     expect(side({ zone: 'R5', house: 'semi' }, 0)).toBe('review');
+    expect(check({ ...plain, zone: 'R5', house: 'semi' } as Lot, { sideYardM: 0 }).rules.find((r) => r.key === 'sideYardM')?.depends).toBe(true);
     expect(side({ zone: 'RM1', next_to_houses: 'yes' }, 5)).toBe('fail');
     expect(side({ zone: 'RM1' }, 5)).toBe('pass');
     expect([0, 3].map((m) => result(check({ ...plain, zone: 'RM1' } as Lot, { rearYardM: m }), 'rearYardM'))).toEqual(['review', 'fail']);
