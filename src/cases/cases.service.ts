@@ -15,12 +15,15 @@ import {
   type CandidateRow,
 } from './cases.logic';
 import { failedStandards } from './from-check';
+import { lawNotes, NOTE_CLAUSES, type AskedNumber, type LawClause } from './notes';
 import type { AskedVarianceDto, SimilarDto } from './dto/similar.dto';
 
 const CLOSE = 6;
 const REFUSED = 4;
 /** Conditions and refusal grounds are counted over this many of the closest decisions. */
 const NEIGHBOURS = 60;
+/** The four tests, the power to set conditions, who may appeal and by when. */
+const ALWAYS_LAW = ['planning-act:45(1)', 'planning-act:45(9)', 'planning-act:45(12)'];
 
 interface FullRow {
   id: string;
@@ -39,16 +42,6 @@ interface FullRow {
   reasons: string | null;
   url: string;
   url_kind: string;
-}
-
-export interface LawClause {
-  id: string;
-  doc: string;
-  clause: string;
-  title: string | null;
-  text: string;
-  edition: string | null;
-  url: string;
 }
 
 @Injectable()
@@ -99,7 +92,7 @@ export class CasesService {
       Promise.all(asked.map((v) => this.oneVariance(v, dto, houses))),
       this.workStats(dto.work, houses),
       this.law(asked.map((v) => v.kind), dto.city, dto.zone, dto.work),
-      this.notes(asked),
+      this.notes(asked, dto.work),
       this.sameAddress(dto.city, dto.address),
     ]);
     return {
@@ -258,47 +251,30 @@ export class CasesService {
     const place = (city ?? 'Vaughan').toLowerCase();
     const rows = await this.read<LawClause & { topics: string[] }>(
       `SELECT id, doc, clause, title, left(text, 1500) AS text, topics, edition, url FROM kb.clause
-       WHERE 'minor_variance_tests' = ANY(topics) OR $1 = ANY(topics) ORDER BY id`,
+       WHERE id = ANY($1::text[]) OR $2 = ANY(topics) ORDER BY id`,
+      ALWAYS_LAW,
       `city:${place}`,
     );
     const zoned = `zone:${(zone ?? '').toUpperCase()}`;
     const general = (c: { topics: string[] }) => !c.topics.some((t) => t.startsWith('zone:'));
     const words = LAW_BY_WORK.filter((w) => work && w.work.test(work)).map((w) => w.title);
     const picked = [
-      ...rows.filter((c) => c.topics.includes('minor_variance_tests')).slice(0, 1),
+      ...rows.filter((c) => c.id === ALWAYS_LAW[0]),
       ...kinds.flatMap((k) => rows.filter((c) => c.topics.includes(k) && c.topics.includes(zoned)).slice(0, 2)),
       ...kinds.flatMap((k) => rows.filter((c) => c.topics.includes('definition') && DEFINITION_OF[k]?.test(c.title ?? '')).slice(0, 1)),
       ...words.flatMap((re) => rows.filter((c) => general(c) && !c.topics.includes('definition') && re.test(c.title ?? '')).filter((c, i, all) => all.findIndex((x) => x.title === c.title) === i).slice(0, 2)),
+      ...ALWAYS_LAW.flatMap((id) => rows.filter((c) => c.id === id)),
     ];
     return [...new Map(picked.map((c) => [c.id, c])).values()]
       .slice(0, 10)
       .map((c) => ({ id: c.id, doc: c.doc, clause: c.clause, title: c.title, text: c.text, edition: c.edition, url: c.url }));
   }
 
-  /**
-   * Ontario deems a minimum setback to be 90% of the by-law figure on most serviced
-   * residential lots, so a small shortfall may need no variance at all. Both the rule
-   * and the percentage are read from the base: without them there is no note.
-   */
-  private async notes(asked: { kind: Kind; required: number; proposed: number; departure: number }[]) {
-    const setbacks = asked.filter((v) => SETBACKS.includes(v.kind) && v.departure > 0);
-    if (!setbacks.length) return [];
+  private async notes(asked: AskedNumber[], work?: string) {
     const rows = await this.read<LawClause>(
-      `SELECT id, doc, clause, title, text, edition, url FROM kb.clause WHERE id IN ('planning-act:34(1.4)', 'oreg-545-06:1.1')`,
+      `SELECT id, doc, clause, title, text, edition, url FROM kb.clause WHERE id = ANY($1::text[])`,
+      NOTE_CLAUSES,
     );
-    const act = rows.find((r) => r.id.startsWith('planning-act'));
-    const percent = Number(rows.find((r) => r.id.startsWith('oreg'))?.text.match(/(\d+) per cent/)?.[1]);
-    if (!act || !(percent > 50 && percent < 100)) return [];
-    return setbacks
-      .map((v) => ({ v, floor: Math.round(v.required * percent) / 100 }))
-      .filter(({ v, floor }) => v.proposed >= floor)
-      .map(({ v, floor }) => ({
-        kind: v.kind,
-        text:
-          `${KINDS[v.kind]} of ${v.proposed} m may need no variance. The Planning Act sets the minimum setback at ${percent}% of the by-law figure, here ${floor} m. ` +
-          'It does not apply in the Greenbelt, on lots without municipal water and sewer, or on land within 300 m of a railway or 120 m of a wetland, inland lake, the Great Lakes shoreline or a stream valley. Check the lot first.',
-        clause: 'Planning Act s. 34(1.4) and (1.5), O. Reg. 545/06 s. 1.1, O. Reg. 254/23',
-        url: act.url,
-      }));
+    return lawNotes(asked, work, rows);
   }
 }

@@ -52,7 +52,7 @@ describe('CasesService', () => {
     const { prisma, service } = setup([cand('a')]);
     const other = prisma.$queryRawUnsafe.getMockImplementation()!;
     prisma.$queryRawUnsafe.mockImplementation((sql: string, ...args: unknown[]) =>
-      sql.includes("'planning-act:34(1.4)'")
+      (args[0] as string[] | undefined)?.includes?.('planning-act:34(1.4)')
         ? (Promise.resolve([
             { id: 'planning-act:34(1.4)', text: 'a minimum setback distance is deemed to be the prescribed percentage', url: 'https://law' },
             { id: 'oreg-545-06:1.1', text: 'the prescribed percentage is 90 per cent.', url: 'https://reg' },
