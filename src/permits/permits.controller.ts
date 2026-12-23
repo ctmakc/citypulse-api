@@ -6,6 +6,7 @@ import {
   Param,
   Post,
   Request,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -45,6 +46,14 @@ export class PermitsController {
   @ApiOperation({ summary: 'Status by reference number (public; the number is the secret)' })
   track(@Param() p: ReferenceParam) {
     return this.service.track(p.reference);
+  }
+
+  @Get('track/:reference/decision.pdf')
+  @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  @ApiOperation({ summary: 'The decision as a PDF (public, by reference)' })
+  async decisionFile(@Param() { reference }: ReferenceParam): Promise<StreamableFile> {
+    const { name, data } = await this.service.decisionFile(reference);
+    return new StreamableFile(data, { type: 'application/pdf', disposition: `inline; filename="${name}"` });
   }
 
   @Post('track/:reference/respond')

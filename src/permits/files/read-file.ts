@@ -1,5 +1,5 @@
 import type { Measurement } from '../permit-rules';
-import { LABELS, assignNumbers, findNumbers, skippedNumbers, type Candidate, type ExtractedValues } from '../read-numbers';
+import { LABELS, assignNumbers, byPosition, findNumbers, skippedNumbers, type Candidate, type ExtractedValues } from '../read-numbers';
 
 /** What a document is called on its own pages. The longest title found wins. */
 export interface Titled { id: string; name: string; titles: string[] }
@@ -53,7 +53,8 @@ export function numbersIn(text: string): { flat: string; numbers: Candidate[] } 
  * Turns the model's labels into values. On a drawing the label must also be written
  * next to the number: "rear" for a rear yard, "height" for a height.
  */
-export function valuesFrom(labels: unknown, numbers: Candidate[], picture: boolean): ExtractedValues {
+export function valuesFrom(raw: unknown, numbers: Candidate[], picture: boolean): ExtractedValues {
+  const labels = byPosition(raw, numbers);
   const checked = (Array.isArray(labels) ? labels : []).filter((l: { n?: unknown; is?: unknown } | null) => {
     const re = WORDS[l?.is as Measurement];
     const c = numbers[Number(l?.n) - 1];

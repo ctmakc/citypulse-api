@@ -148,6 +148,19 @@ export function assignNumbers(raw: unknown, numbers: Candidate[]): ExtractedValu
   return out;
 }
 
+/**
+ * Some models answer {"n":4.8} with the number itself instead of its place in the list.
+ * That is accepted only when every entry does so and points at exactly one number.
+ */
+export function byPosition(raw: unknown, numbers: Candidate[]): unknown[] {
+  if (!Array.isArray(raw)) return [];
+  const said = raw.map((r) => Number((r as { n?: unknown } | null)?.n));
+  if (said.every((n) => Number.isInteger(n) && n >= 1 && n <= numbers.length)) return raw;
+  const places = said.map((n) => numbers.flatMap((c, i) => (c.value === n ? [i + 1] : [])));
+  if (places.some((p) => p.length !== 1) || new Set(places.flat()).size !== raw.length) return raw;
+  return raw.map((r, i) => ({ ...(r as object), n: places[i][0] }));
+}
+
 /** Positions (from 1) of the numbers the model said nothing about. */
 export function skippedNumbers(raw: unknown, numbers: Candidate[]): number[] {
   const said = new Set(
@@ -192,5 +205,5 @@ Say for every number in the list what it describes. Return one JSON object and n
 {"numbers":[{"n":1,"is":K},...],"summary":S}
 K is one of:
 ${LABELS}
-When you are not sure, answer "other". The list in your answer has one entry for every number, also for each "other".
+"n" is the place in the list (1, 2, 3), never the measurement itself. When you are not sure, answer "other". The list in your answer has one entry for every number, also for each "other".
 S is at most two plain sentences for the clerk saying what the applicant wants to build. No opinion on approval, no numbers that are not in the text.`;

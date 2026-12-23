@@ -10,14 +10,16 @@ import { publicCode } from '../common/codes';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertOpenTenant } from '../tenants/open-tenant';
 import { ConfirmDto, CreatePermitDto, DecisionDto, RespondDto } from './dto/permit.dto';
+import { decisionPdf } from './decision-pdf';
 import { FILE_FIELDS, PermitFilesService, publicFile } from './files/permit-files.service';
+import { decisionFileName, letter, type LetterKind } from './letters';
 import {
   runCheck,
   type CheckInput,
   type CheckResult,
   type Values,
 } from './permit-check';
-import { EXTRACTION_PROMPT, assignNumbers, doubtSkipped, findNumbers, readingTask, skippedNumbers } from './read-numbers';
+import { EXTRACTION_PROMPT, assignNumbers, byPosition, doubtSkipped, findNumbers, readingTask, skippedNumbers } from './read-numbers';
 
 const FINAL: PermitStatus[] = ['APPROVED', 'DECLINED'];
 const MAX_MODEL_CHECKS_PER_TENANT = 12;
@@ -53,10 +55,10 @@ export class PermitsService {
         septic: dto.septic ?? false,
         condo: dto.condo ?? false,
         measurements: asJson({ ...dto.measurements }),
-        events: { create: { type: 'SUBMITTED', actor: 'Applicant' } },
       },
     });
     await this.files.attach(app, dto.batch, dto.files);
+    await this.write(app, 'RECEIVED', 'SUBMITTED', 'Applicant', { files: await this.sentNames(app.id, dto.batch) });
     this.startCheck(app);
     return { reference: app.reference, status: app.status };
   }
@@ -84,6 +86,7 @@ export class PermitsService {
         type: e.type,
         actor: e.actor,
         note: e.note,
+        letter: e.letter,
         createdAt: e.createdAt,
       })),
     };
@@ -107,12 +110,34 @@ export class PermitsService {
     if (!changed.count) {
       throw new ConflictException('The city has not asked for more information on this application');
     }
-    const sent = await this.files.attach(app, dto.batch, dto.files);
-    await this.prisma.permitEvent.create({
-      data: { applicationId: app.id, type: 'RESPONDED', actor: 'Applicant', note: dto.message + (sent ? `\nFiles sent: ${sent}` : '') },
-    });
+    await this.files.attach(app, dto.batch, dto.files);
+    const files = await this.sentNames(app.id, dto.batch);
+    await this.write(app, 'RESPONDED', 'RESPONDED', 'Applicant', { files }, dto.message + (files.length ? `\nFiles: ${files.join(', ')}` : ''));
     this.startCheck(await this.prisma.permitApplication.findUniqueOrThrow({ where: { id: app.id } }));
     return this.track(app.reference);
+  }
+
+  /** The decision as a file. The reference number is the key, as on the status page. */
+  async decisionFile(reference: string): Promise<{ name: string; data: Buffer }> {
+    const app = await this.prisma.permitApplication.findUnique({ where: { reference: reference.trim().toUpperCase() }, include: { tenant: { select: { name: true } } } });
+    if (!app || !FINAL.includes(app.status) || !app.decidedAt) throw new NotFoundException('There is no decision with this reference number');
+    const data = await decisionPdf({
+      city: app.tenant.name, reference: app.reference, address: app.address, proposal: app.proposal,
+      approved: app.status === 'APPROVED', note: app.decisionNote ?? '', decidedBy: app.decidedBy ?? 'City staff',
+      decidedAt: app.decidedAt, receivedAt: app.createdAt, check: app.check as unknown as CheckResult | null,
+    });
+    return { name: decisionFileName(app.reference), data };
+  }
+
+  private async sentNames(applicationId: string, batch: string | undefined): Promise<string[]> {
+    if (!batch) return [];
+    return (await this.prisma.permitFile.findMany({ where: { applicationId, batch }, select: { name: true }, orderBy: { createdAt: 'asc' } })).map((f) => f.name);
+  }
+
+  /** One event in the history together with the letter it produces. Nothing is emailed. */
+  private async write(app: Pick<PermitApplication, 'id' | 'tenantId' | 'reference' | 'address' | 'createdAt'>, kind: LetterKind, type: string, actor: string, more: { note?: string; files?: string[] }, note?: string): Promise<void> {
+    const city = (await this.prisma.tenant.findUniqueOrThrow({ where: { id: app.tenantId }, select: { name: true } })).name;
+    await this.prisma.permitEvent.create({ data: { applicationId: app.id, type, actor, note, letter: asJson(letter(kind, app, city, more)) } });
   }
 
   // ── Staff ─────────────────────────────────────────────────────────────
@@ -150,7 +175,7 @@ export class PermitsService {
   }
 
   async decide(tenantId: string, id: string, userId: string, dto: DecisionDto) {
-    await this.get(tenantId, id);
+    const app = await this.get(tenantId, id);
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     const actor = user?.name ?? 'City staff';
     // One statement, so two clerks cannot both decide the same file.
@@ -164,9 +189,7 @@ export class PermitsService {
       },
     });
     if (!changed.count) throw new ConflictException('A decision has already been made');
-    await this.prisma.permitEvent.create({
-      data: { applicationId: id, type: dto.decision, actor, note: dto.note },
-    });
+    await this.write(app, dto.decision, dto.decision, actor, { note: dto.note }, dto.note);
     return this.get(tenantId, id);
   }
 
@@ -238,7 +261,7 @@ export class PermitsService {
       if (used >= MAX_MODEL_CHECKS_PER_TENANT) throw new AiLimitError('Tenant limit reached');
       const numbers = findNumbers(app.proposal);
       const reply = await this.ai.completeJson(EXTRACTION_PROMPT, readingTask(app.proposal, numbers));
-      let labels = Array.isArray(reply.json.numbers) ? (reply.json.numbers as unknown[]) : [];
+      let labels = byPosition(reply.json.numbers, numbers);
       let skipped = skippedNumbers(labels, numbers);
       if (skipped.length) {
         this.logger.warn(`${reply.provider} skipped ${skipped.length} of ${numbers.length} numbers for ${app.id}, asking again`);
@@ -246,9 +269,7 @@ export class PermitsService {
           const again = await this.ai.completeJson(EXTRACTION_PROMPT, readingTask(app.proposal, numbers, skipped), reply.provider);
           // Only the missing numbers: the second answer cannot overrule the first.
           const wanted = new Set(skipped);
-          if (Array.isArray(again.json.numbers)) {
-            labels = labels.concat((again.json.numbers as { n?: unknown }[]).filter((r) => wanted.has(Number(r?.n))));
-          }
+          labels = labels.concat(byPosition(again.json.numbers, numbers).filter((r) => wanted.has(Number((r as { n?: unknown } | null)?.n))));
         } catch (err) {
           this.logger.warn(`Second reading failed for ${app.id}: ${(err as Error).message}`);
         }

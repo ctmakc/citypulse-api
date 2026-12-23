@@ -8,12 +8,13 @@ import { PermitsService } from './permits.service';
 const APP = {
   id: 'p-1', tenantId: 't-1', reference: 'MV-AAAA-BBBB-CCCC', status: 'SUBMITTED', checkStatus: 'PENDING',
   applicantName: 'Pat Example', address: '1 Test St', proposal: 'The addition leaves 4.8 m to the rear lot line.',
-  documents: [], septic: false, condo: false, measurements: {}, events: [], files: [],
+  documents: [], septic: false, condo: false, measurements: {}, events: [], files: [], createdAt: new Date(0),
 };
 
 function setup() {
   const prisma = {
-    tenant: { findUnique: jest.fn() },
+    tenant: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn().mockResolvedValue({ name: 'City' }) },
+    permitFile: { findMany: jest.fn().mockResolvedValue([]) },
     user: { findUnique: jest.fn().mockResolvedValue({ name: 'Demo clerk' }) },
     permitEvent: { create: jest.fn(), count: jest.fn().mockResolvedValue(0) },
     permitApplication: {
