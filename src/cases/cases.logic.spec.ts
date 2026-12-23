@@ -1,5 +1,6 @@
-import { CONDITION_THEMES, REFUSAL_THEMES, workType } from './case-kinds';
-import { addressKey, bySize, countable, countThemes, departurePct, findStandard, score, toStats, wilson, windowRows, type CandidateRow, type Outcome } from './cases.logic';
+import { whereToCheck } from './bylaw-refs';
+import { CONDITION_THEMES, KIND_KEYS, REFUSAL_THEMES, workType } from './case-kinds';
+import { addressKey, bySize, countable, countThemes, departurePct, findStandard, score, standardOptions, toStats, wilson, windowRows, type CandidateRow, type Outcome } from './cases.logic';
 import { runCheck } from '../permits/permit-check';
 import { failedStandards } from './from-check';
 import { usable } from './load-cases';
@@ -176,15 +177,48 @@ describe('findStandard', () => {
   });
 
   it('needs nearly all close files to agree', () => {
-    expect(findStandard({ kind: 'rear_yard', rule: 'min', proposed: 6 }, [...many(19, 7.5, 6), ...many(1, 7, 6)])).toMatchObject({ value: 7.5, share: 95 });
-    expect(findStandard({ kind: 'rear_yard', rule: 'min', proposed: 6 }, [...many(18, 7.5, 6), ...many(2, 7, 6)])).toBeNull();
-    expect(findStandard({ kind: 'rear_yard', rule: 'min', proposed: 6 }, many(9, 7.5, 6))).toBeNull();
+    expect(findStandard({ kind: 'rear_yard', rule: 'min', proposed: 6 }, [...many(49, 7.5, 6), ...many(1, 7, 6)])).toMatchObject({ value: 7.5, share: 98 });
+    expect(findStandard({ kind: 'rear_yard', rule: 'min', proposed: 6 }, [...many(48, 7.5, 6), ...many(2, 7, 6)])).toBeNull();
+    expect(findStandard({ kind: 'rear_yard', rule: 'min', proposed: 6 }, many(19, 7.5, 6))).toBeNull();
   });
 
-  it('trusts the street only when every file on it agrees', () => {
+  it('trusts the street only when every file on it agrees and close files do not say otherwise', () => {
     const asked = { kind: 'side_yard' as const, rule: 'min', proposed: 1, address: '99 Oak St, Kitchener' };
-    expect(findStandard(asked, [row(1, 1.8, 0.3), row(2, 1.8, 0.4)])).toMatchObject({ value: 1.8, basis: 'street', files: 2 });
-    expect(findStandard(asked, [row(1, 1.8, 0.3), row(2, 1.2, 0.4)])).toBeNull();
-    expect(findStandard({ ...asked, address: '99 Elm St' }, [row(1, 1.8, 0.3), row(2, 1.8, 0.4)])).toBeNull();
+    const street = [row(1, 1.8, 0.3), row(2, 1.8, 0.4), row(3, 1.8, 0.5)];
+    expect(findStandard(asked, street)).toMatchObject({ value: 1.8, basis: 'street', files: 3 });
+    expect(findStandard(asked, [...street, row(4, 1.2, 0.4)])).toBeNull();
+    expect(findStandard({ ...asked, address: '99 Elm St' }, street)).toBeNull();
+    // Brampton A13-156: estates on the same long road need 7.5 m, houses that ask for a close number need 1.2 m.
+    const elsewhere = Array.from({ length: 6 }, (_, i) => row(100 + i, 1.2, 1, { address: `${i + 1} Elm Street` }));
+    expect(findStandard(asked, [...street, ...elsewhere])).toBeNull();
+  });
+});
+
+describe('standardOptions', () => {
+  const rows = (n: number, required: number, proposed: number, year = 2020) =>
+    Array.from({ length: n }, (_, i) => ({ id: `${required}-${i}`, address: `${i + 1} Oak Street`, required, proposed, text: null, fileNo: `A${required}-${i}`, url: `https://x/${required}-${i}`, year }));
+  const asked = { kind: 'side_yard' as const, rule: 'min', proposed: 0.9 };
+
+  it('lists up to three numbers with the share of files, most frequent first', () => {
+    const o = standardOptions(asked, [...rows(60, 1.2, 0.9), ...rows(30, 1.8, 0.9, 2024), ...rows(10, 3, 0.9)]);
+    expect(o.map((x) => [x.value, x.files, x.of, x.share])).toEqual([[1.2, 60, 100, 60], [1.8, 30, 100, 30], [3, 10, 100, 10]]);
+    expect(o[1]).toMatchObject({ lastYear: 2024, example: { fileNo: 'A1.8-0' } });
+  });
+  it('leaves out numbers from one or two files and numbers the request already meets', () => {
+    expect(standardOptions(asked, [...rows(60, 1.2, 0.9), ...rows(2, 4, 0.9), ...rows(50, 0.6, 0.3)]).map((x) => x.value)).toEqual([1.2]);
+  });
+  it('is empty when no file speaks about the request', () => expect(standardOptions(asked, [])).toEqual([]));
+});
+
+describe('whereToCheck', () => {
+  it('names the section that states the number, or the place to look', () => {
+    expect(whereToCheck('Kitchener', { kind: 'rear_yard', unit: 'm', part: '', value: 7.5 })).toMatchObject({ clause: 'Table 7-2', statesNumber: true });
+    expect(whereToCheck('Kitchener', { kind: 'rear_yard', unit: 'm', part: '', value: 7 })).toMatchObject({ clause: 'Section 7', statesNumber: false });
+    expect(whereToCheck('Vaughan', { kind: 'rear_yard', unit: 'm', part: '', value: 7.5 })).toBeNull();
+  });
+  it('has a place to look for every kind in both cities, on the pages of the city', () => {
+    for (const [city, host] of [['Kitchener', /^https:\/\/(app2|www)\.kitchener\.ca\//], ['Brampton', /^https:\/\/www\.brampton\.ca\//]] as const) {
+      for (const kind of KIND_KEYS.filter((k) => k !== 'other')) expect(whereToCheck(city, { kind, unit: 'm', part: '', value: 0.123 })?.url).toMatch(host);
+    }
   });
 });

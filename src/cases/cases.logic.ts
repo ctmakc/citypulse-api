@@ -185,6 +185,9 @@ export interface StandardRow {
   required: number;
   proposed: number;
   text: string | null;
+  fileNo?: string | null;
+  url?: string;
+  year?: number | null;
 }
 
 export interface FoundStandard {
@@ -196,38 +199,94 @@ export interface FoundStandard {
   share: number;
 }
 
-/** Share of files that must name the same number before it is given as the standard. */
-export const SURE = 95;
-const STREET_FILES = 2;
-const SIMILAR_FILES = 10;
+/** A number to check when earlier files do not agree. Never the answer. */
+export interface StandardOption {
+  value: number;
+  /** Files of the city on the same subject that name this number, out of `of`. */
+  files: number;
+  of: number;
+  share: number;
+  /** Year of the latest file that names it. */
+  lastYear: number | null;
+  example: { fileNo: string; url: string } | null;
+}
 
-const partOf = (kind: Kind, text: string | null | undefined) => PARTS[kind]?.find(([, re]) => re.test(text ?? ''))?.[0] ?? '';
+interface AskedStandard { kind: Kind; rule: string; proposed: number; text?: string; address?: string }
+
+/** Share of close files that must name the same number before it is given as the standard. */
+export const SURE = 98;
+const STREET_FILES = 3;
+const SIMILAR_FILES = 20;
+/** So many close files are enough to doubt what the street says. */
+const DOUBT_FILES = 5;
+const OPTIONS_MAX = 3;
+const OPTIONS_LEAST = 2;
+const OPTION_WEIGHT = 0.1;
+const OPTION_FILES = 3;
+
+export const partOf = (kind: Kind, text: string | null | undefined) => PARTS[kind]?.find(([, re]) => re.test(text ?? ''))?.[0] ?? '';
 export const streetKey = (address: string | null | undefined) => addressKey(address)?.replace(/^\S+ /, '') ?? null;
+
+/** Files that name each number, most frequent first. */
+function countValues(rows: StandardRow[]) {
+  const seen = new Map<number, Set<string>>();
+  for (const r of rows) {
+    const value = Math.round(r.required * 100) / 100;
+    seen.set(value, (seen.get(value) ?? new Set()).add(r.id));
+  }
+  const list = [...seen].map(([value, ids]) => ({ value, files: ids.size })).sort((a, b) => b.files - a.files || a.value - b.value);
+  return { list, files: list.reduce((n, v) => n + v.files, 0) };
+}
+
+/** Earlier files that can speak about this request: same subject, and a number the request does not meet. */
+function pools(asked: AskedStandard, rows: StandardRow[]) {
+  const part = partOf(asked.kind, asked.text);
+  const same = rows.filter((r) => (asked.rule === 'max' ? asked.proposed > r.required : asked.proposed < r.required) && partOf(asked.kind, r.text) === part);
+  const street = streetKey(asked.address);
+  const near = asked.proposed * 0.2 + 0.05;
+  return {
+    rows: same,
+    same: countValues(same),
+    street: countValues(street ? same.filter((r) => streetKey(r.address) === street) : []),
+    near: countValues(same.filter((r) => Math.abs(r.proposed - asked.proposed) <= near)),
+  };
+}
 
 /**
  * The standard behind a request, told from earlier files of the same city, or null when they do not settle it.
  * A number the request already meets is never given: a variance would not be needed.
- * Checked by leaving each file out of the base in turn: scripts and figures are in the case base notes.
  */
-export function findStandard(asked: { kind: Kind; rule: string; proposed: number; text?: string; address?: string }, rows: StandardRow[]): FoundStandard | null {
-  const part = partOf(asked.kind, asked.text);
-  const broken = rows.filter((r) => (asked.rule === 'max' ? asked.proposed > r.required : asked.proposed < r.required) && partOf(asked.kind, r.text) === part);
-  const street = streetKey(asked.address);
-  const near = asked.proposed * 0.2 + 0.05;
-  const pools = [
-    { basis: 'street' as const, min: STREET_FILES, sure: 100, rows: street ? broken.filter((r) => streetKey(r.address) === street) : [] },
-    { basis: 'similar' as const, min: SIMILAR_FILES, sure: SURE, rows: broken.filter((r) => Math.abs(r.proposed - asked.proposed) <= near) },
-  ];
-  for (const pool of pools) {
-    const seen = new Map<number, Set<string>>();
-    for (const r of pool.rows) {
-      const value = Math.round(r.required * 100) / 100;
-      seen.set(value, (seen.get(value) ?? new Set()).add(r.id));
-    }
-    const files = [...seen.values()].reduce((n, ids) => n + ids.size, 0);
-    if (files < pool.min) continue;
-    const [value, ids] = [...seen].sort((a, b) => b[1].size - a[1].size)[0];
-    if (ids.size * 100 >= pool.sure * files) return { value, basis: pool.basis, files, agree: ids.size, share: Math.floor((ids.size / files) * 100) };
+export function findStandard(asked: AskedStandard, rows: StandardRow[]): FoundStandard | null {
+  const { street, near } = pools(asked, rows);
+  const top = near.list[0];
+  if (street.files >= STREET_FILES && street.list.length === 1 && (near.files < DOUBT_FILES || top.value === street.list[0].value)) {
+    return { value: street.list[0].value, basis: 'street', files: street.files, agree: street.files, share: 100 };
+  }
+  if (near.files >= SIMILAR_FILES && top.files * 100 >= SURE * near.files) {
+    return { value: top.value, basis: 'similar', files: near.files, agree: top.files, share: Math.floor((top.files / near.files) * 100) };
   }
   return null;
+}
+
+/** Two or three numbers a clerk should check when earlier files disagree, most frequent first. */
+export function standardOptions(asked: AskedStandard, rows: StandardRow[]): StandardOption[] {
+  const p = pools(asked, rows);
+  const weight = new Map<number, number>();
+  for (const [pool, w] of [[p.street, 1], [p.near, 1], [p.same, 0.5]] as const) {
+    for (const v of pool.list) weight.set(v.value, (weight.get(v.value) ?? 0) + (w * v.files) / (pool.files + 2));
+  }
+  const total = [...weight.values()].reduce((a, b) => a + b, 0);
+  const onStreet = new Set(p.street.list.map((v) => v.value));
+  const files = new Map(p.same.list.map((v) => [v.value, v.files]));
+  return [...weight]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, OPTIONS_MAX)
+    .filter(([value, w], i) => (i < OPTIONS_LEAST || w >= OPTION_WEIGHT * total) && ((files.get(value) ?? 0) >= OPTION_FILES || onStreet.has(value)))
+    .map(([value]) => {
+      const named = p.rows.filter((r) => Math.abs(r.required - value) < 0.005).sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
+      const last = named.find((r) => r.fileNo && r.url);
+      const n = files.get(value) ?? 0;
+      return { value, files: n, of: p.same.files, share: Math.round((n / p.same.files) * 100), lastYear: named[0]?.year ?? null, example: last ? { fileNo: last.fileNo!, url: last.url! } : null };
+    })
+    .sort((a, b) => b.files - a.files);
 }
