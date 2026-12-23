@@ -5,6 +5,7 @@ import {
   IsBoolean,
   IsIn,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -14,9 +15,15 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import { DOCUMENT_RULES } from '../permit-rules';
+import { PERMIT_KINDS, QUESTIONS, type Answers, type PermitKind } from '../building';
+import { ALL_DOCUMENT_IDS } from '../permit-rules';
 
-const DOC_IDS = DOCUMENT_RULES.map((d) => d.id);
+const DOC_IDS = ALL_DOCUMENT_IDS;
+/** Keeps the known questions and answers, drops everything else. */
+const toAnswers = ({ value }: { value: unknown }): Answers | undefined =>
+  value && typeof value === 'object'
+    ? Object.fromEntries(QUESTIONS.flatMap(({ id }) => { const a = (value as Record<string, unknown>)[id]; return a === 'yes' || a === 'no' || a === 'unsure' ? [[id, a]] : []; }))
+    : undefined;
 const trim = () =>
   Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim() : value,
@@ -40,6 +47,7 @@ export class ChosenFileDto {
 export class UploadDto {
   @IsString() @Length(1, 64) tenantId: string;
   @IsUUID(4) batch: string;
+  @IsOptional() @IsIn(PERMIT_KINDS) kind?: PermitKind;
 }
 export class BatchParam {
   @IsUUID(4) batch: string;
@@ -49,11 +57,13 @@ export class StagedFileParam extends BatchParam {
 }
 
 export class CreatePermitDto {
+  @IsOptional() @IsIn(PERMIT_KINDS) kind?: PermitKind;
+  @IsOptional() @Transform(toAnswers) @IsObject() answers?: Answers;
   @IsString() @Length(1, 64) tenantId: string;
   @trim() @IsString() @Length(2, 120) applicantName: string;
   @trim() @IsString() @Length(5, 200) address: string;
   @trim() @IsString() @Length(30, 3000) proposal: string;
-  @IsArray() @ArrayMaxSize(20) @IsIn(DOC_IDS, { each: true }) documents: string[];
+  @IsArray() @ArrayMaxSize(60) @IsIn(DOC_IDS, { each: true }) documents: string[];
   @IsOptional() @IsBoolean() septic?: boolean;
   @IsOptional() @IsBoolean() condo?: boolean;
   @IsOptional() @ValidateNested() @Type(() => MeasurementsDto) measurements?: MeasurementsDto;
@@ -71,7 +81,7 @@ export class DecisionDto {
 
 export class RespondDto {
   @trim() @IsString() @Length(2, 2000) message: string;
-  @IsOptional() @IsArray() @ArrayMaxSize(20) @IsIn(DOC_IDS, { each: true }) documents?: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(60) @IsIn(DOC_IDS, { each: true }) documents?: string[];
   @IsOptional() @ValidateNested() @Type(() => MeasurementsDto) measurements?: MeasurementsDto;
   @IsOptional() @IsUUID(4) batch?: string;
   @IsOptional() @IsArray() @ArrayMaxSize(15) @ValidateNested({ each: true }) @Type(() => ChosenFileDto) files?: ChosenFileDto[];

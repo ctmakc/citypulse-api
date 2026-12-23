@@ -18,12 +18,12 @@ function setup() {
     user: { findUnique: jest.fn().mockResolvedValue({ name: 'Demo clerk' }) },
     permitEvent: { create: jest.fn(), count: jest.fn().mockResolvedValue(0) },
     permitApplication: {
-      create: jest.fn(), findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn(),
+      create: jest.fn(), findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn(), update: jest.fn(),
       updateMany: jest.fn(), findUniqueOrThrow: jest.fn(),
     },
   };
   const ai = { completeJson: jest.fn() };
-  const files = { attach: jest.fn().mockResolvedValue(0), forCheck: jest.fn().mockResolvedValue([]), sort: jest.fn(), retry: jest.fn() };
+  const files = { attach: jest.fn().mockResolvedValue(0), forCheck: jest.fn().mockResolvedValue([]), sort: jest.fn(), retry: jest.fn(), resume: jest.fn() };
   const service = new PermitsService(prisma as unknown as PrismaService, ai as unknown as AiService, files as unknown as PermitFilesService);
   return { prisma, ai, files, service };
 }
@@ -158,5 +158,39 @@ describe('PermitsService', () => {
     await expect(service.confirm('t-2', 'p-1', 'u-1', {})).rejects.toBeInstanceOf(NotFoundException);
     await expect(service.confirm('t-1', 'p-1', 'u-1', {})).rejects.toBeInstanceOf(ConflictException);
     expect(files.sort).not.toHaveBeenCalled();
+  });
+
+  it('runs a check again that a restart cut off', async () => {
+    const { prisma, ai, files, service } = setup();
+    prisma.permitApplication.findMany.mockResolvedValue([APP]);
+    ai.completeJson.mockRejectedValue(new AiUnavailableError('none'));
+    await service.onApplicationBootstrap();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(prisma.permitApplication.findMany.mock.calls[0][0].where).toEqual({ checkStatus: 'PENDING' });
+    expect(files.resume).toHaveBeenCalled();
+    expect(prisma.permitApplication.update.mock.calls[0][0]).toMatchObject({ where: { id: 'p-1' }, data: { checkStatus: 'UNAVAILABLE' } });
+  });
+
+  it('asks no model about a deck', async () => {
+    const { prisma, ai, service } = setup();
+    await service.check({ ...APP, kind: 'deck' } as never);
+    expect(ai.completeJson).not.toHaveBeenCalled();
+    expect(prisma.permitApplication.update.mock.calls[0][0].data).toMatchObject({ checkStatus: 'DONE', check: { rules: [], review: { days: 10 } } });
+  });
+
+  it('starts the time for the decision only for a complete building permit application', async () => {
+    const { prisma, service } = setup();
+    const deck = (missing: number, files = 0) => ({ ...APP, kind: 'deck', checkStatus: 'DONE', check: { review: { days: 10 }, totals: { missing, files } } });
+    for (const [app, status] of [[deck(1), 409], [deck(0, 1), 409], [{ ...APP, checkStatus: 'DONE', check: { review: null, totals: {} } }, 400], [{ ...deck(0), checkStatus: 'PENDING' }, 409]] as const) {
+      prisma.permitApplication.findFirst.mockResolvedValue(app);
+      await expect(service.complete('t-1', 'p-1', 'u-1')).rejects.toMatchObject({ status });
+    }
+    expect(prisma.permitApplication.updateMany).not.toHaveBeenCalled();
+    prisma.permitApplication.findFirst.mockResolvedValue(deck(0));
+    prisma.permitApplication.updateMany.mockResolvedValue({ count: 1 });
+    await service.complete('t-1', 'p-1', 'u-1');
+    const { dueOn } = prisma.permitApplication.updateMany.mock.calls[0][0].data;
+    expect(dueOn).toMatch(/^\d{4}-\d\d-\d\d$/);
+    expect(prisma.permitEvent.create.mock.calls[0][0].data).toMatchObject({ type: 'COMPLETE', letter: { body: expect.stringContaining('within 10 business days') } });
   });
 });

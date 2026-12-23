@@ -1,6 +1,8 @@
+import { KIND_NAME, type PermitKind } from './building';
+
 /** Letters to the applicant. Plain templates: a language model never writes one. */
 
-export type LetterKind = 'RECEIVED' | 'INFO_REQUESTED' | 'RESPONDED' | 'APPROVED' | 'DECLINED';
+export type LetterKind = 'RECEIVED' | 'COMPLETE' | 'INFO_REQUESTED' | 'RESPONDED' | 'APPROVED' | 'DECLINED';
 export interface Letter { subject: string; body: string; attachment?: string }
 
 export const longDate = (d: Date) =>
@@ -9,21 +11,30 @@ export const decisionFileName = (reference: string) => `decision-${reference}.pd
 
 export function letter(
   kind: LetterKind,
-  app: { reference: string; address: string; createdAt: Date },
+  app: { reference: string; address: string; createdAt: Date; kind?: string },
   city: string,
-  more: { note?: string; files?: string[] } = {},
+  more: { note?: string; files?: string[]; days?: number; dueOn?: string } = {},
 ): Letter {
   const { reference, address } = app;
+  const kindName = KIND_NAME[(app.kind ?? 'minor_variance') as PermitKind];
+  const building = !!app.kind && app.kind !== 'minor_variance';
   const note = more.note ? [more.note] : [];
   const files = more.files?.length ? [`Files received: ${more.files.join(', ')}.`] : [];
   const text: Record<LetterKind, { subject: string; lines: string[]; attachment?: string }> = {
     RECEIVED: {
       subject: `We received your application ${reference}`,
       lines: [
-        `We received your minor variance application for ${address} on ${longDate(app.createdAt)}.`,
+        `We received your application (${kindName}) for ${address} on ${longDate(app.createdAt)}.`,
         ...files,
-        'An automatic check looks for missing documents and compares your numbers with the zoning by-law. Then a person at the city reads the application and decides.',
+        `An automatic check looks for missing documents${building ? '' : ' and compares your numbers with the zoning by-law'}. Then a person at the city reads the application and decides.`,
         `Keep the reference number ${reference}. It opens the status page, where you see the check, the messages and the decision.`,
+      ],
+    },
+    COMPLETE: {
+      subject: `Your application ${reference} is complete`,
+      lines: [
+        `City staff accepted the application for ${address} as complete.`,
+        ...(more.dueOn ? [`The city decides within ${more.days} business days: by ${longDate(new Date(`${more.dueOn}T12:00:00Z`))}.`] : []),
       ],
     },
     INFO_REQUESTED: {

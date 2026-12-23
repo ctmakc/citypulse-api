@@ -77,14 +77,14 @@ export class DemoService {
         }),
       }),
       ...PERMITS.map(({ hoursAgo, ...p }) => {
-        const reference = publicCode('MV');
+        const reference = publicCode(p.kind ? 'BP' : 'MV');
         return this.prisma.permitApplication.create({
           data: {
             ...p, tenantId, sample: true, reference, checkStatus: 'SAMPLE',
             createdAt: ago(hoursAgo),
             measurements: p.measurements as Prisma.InputJsonValue,
             check: runCheck({ ...p, septic: false, condo: false }) as unknown as Prisma.InputJsonValue,
-            events: { create: { type: 'SUBMITTED', actor: 'Applicant', createdAt: ago(hoursAgo), letter: letter('RECEIVED', { reference, address: p.address, createdAt: ago(hoursAgo) }, CITY) as unknown as Prisma.InputJsonValue } },
+            events: { create: { type: 'SUBMITTED', actor: 'Applicant', createdAt: ago(hoursAgo), letter: letter('RECEIVED', { reference, address: p.address, createdAt: ago(hoursAgo), kind: p.kind }, CITY) as unknown as Prisma.InputJsonValue } },
           },
         });
       }),
