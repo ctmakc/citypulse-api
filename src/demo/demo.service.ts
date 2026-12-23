@@ -118,6 +118,7 @@ export class DemoService {
     await this.prisma.$transaction([
       this.prisma.workOrder.deleteMany({ where }),
       this.prisma.report311.deleteMany({ where }),
+      this.prisma.permitFile.deleteMany({ where }),
       this.prisma.permitApplication.deleteMany({ where }),
       this.prisma.inspection.deleteMany({ where }),
       this.prisma.incident.deleteMany({ where }),
