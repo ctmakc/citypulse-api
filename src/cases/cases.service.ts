@@ -25,6 +25,7 @@ const NEIGHBOURS = 60;
 /** Standards seen fewer times than this are left out: a handful of files says little about a city. */
 const STANDARDS_MIN = 10;
 const STANDARDS_SHOWN = 5;
+// `varies`: no single number covers half of the files. Leave-one-out over the base: such a top number is right in 22-47% of files, above half in 52-76%.
 /** The four tests, the power to set conditions, who may appeal and by when. */
 const ALWAYS_LAW = ['planning-act:45(1)', 'planning-act:45(9)', 'planning-act:45(12)'];
 
@@ -88,10 +89,10 @@ export class CasesService {
       dto.city,
       dto.building !== 'other',
     );
-    const groups = new Map<string, { kind: Kind; label: string; rule: string; unit: string; files: number; seen: { value: number; files: number; share: number }[] }>();
+    const groups = new Map<string, { kind: Kind; label: string; rule: string; unit: string; files: number; varies: boolean; seen: { value: number; files: number; share: number }[] }>();
     for (const r of rows) {
       const key = `${r.kind} ${r.rule} ${r.unit}`;
-      const g = groups.get(key) ?? { kind: r.kind, label: KINDS[r.kind], rule: r.rule, unit: r.unit, files: r.total, seen: [] };
+      const g = groups.get(key) ?? { kind: r.kind, label: KINDS[r.kind], rule: r.rule, unit: r.unit, files: r.total, varies: r.files * 2 < r.total, seen: [] };
       if (g.seen.length < STANDARDS_SHOWN) g.seen.push({ value: r.required, files: r.files, share: Math.round((r.files / r.total) * 100) });
       groups.set(key, g);
     }
