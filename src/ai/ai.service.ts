@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { readLocally } from './local-reader';
 import { PrismaService } from '../prisma/prisma.service';
 
 export class AiLimitError extends Error {}
@@ -26,11 +27,13 @@ export const TEXT_PROVIDERS: Provider[] = [
   { ...NVIDIA, name: 'NVIDIA', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b', timeoutMs: 45000 },
 ];
 
-/** The applicant watches the form while a picture is read: 20 seconds each keep the whole wait within a minute. */
+/**
+ * The applicant watches the form while a picture is read: 20 seconds each, and the reader on this server comes last (local-reader.ts).
+ * Other NVIDIA models that see pictures are closed to this key or answer after a minute (measured 23 December 2026).
+ */
 export const PICTURE_PROVIDERS: Provider[] = [
   { ...GROQ, name: 'Groq Qwen', model: 'qwen/qwen3.8-27b', extra: { reasoning_effort: 'none' }, timeoutMs: 20000 },
   { ...NVIDIA, name: 'NVIDIA', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b', timeoutMs: 20000 },
-  { ...NVIDIA, name: 'NVIDIA Gemma', model: 'google/gemma-3-12b-it', timeoutMs: 20000 },
 ];
 
 /** Tests answer for the models themselves: test/stand.mjs. Never in production. */
@@ -79,16 +82,25 @@ export class AiService {
     return { json: result, provider: provider.name, model: provider.model };
   }
 
-  /** The text a model sees in a picture. When one model refuses, the picture goes to the next. */
+  /** The text of a picture. When one model refuses, the picture goes to the next, and in the end to the reader on this server. */
   async readPicture(system: string, mime: string, data: Uint8Array): Promise<{ text: string; provider: string; model: string }> {
     const providers = PICTURE_PROVIDERS.filter((p) => process.env[p.keyEnv]);
     const url = `data:${mime};base64,${Buffer.from(data).toString('base64')}`;
-    const { result, provider } = await this.ask('picture', providers, system, [{ type: 'image_url', image_url: { url } }], (text) => {
-      // A picture without text is answered with NONE. An empty reply is a failure, and the next model gets the picture.
-      if (!text.trim()) throw new Error('empty reply');
-      return text.trim();
-    });
-    return { text: result, provider: provider.name, model: provider.model };
+    try {
+      const { result, provider } = await this.ask('picture', providers, system, [{ type: 'image_url', image_url: { url } }], (text) => {
+        // A picture without text is answered with NONE. An empty reply is a failure, and the next model gets the picture.
+        if (!text.trim()) throw new Error('empty reply');
+        return text.trim();
+      });
+      return { text: result, provider: provider.name, model: provider.model };
+    } catch (refused) {
+      const text = await readLocally(data).catch((err: Error) => {
+        this.logger.warn(`The reader on this server failed on a picture: ${err.message}`);
+        return '';
+      });
+      if (!text) throw refused;
+      return { text, provider: 'this server', model: 'tesseract' };
+    }
   }
 
   private async ask<T>(kind: Kind, providers: Provider[], system: string, content: unknown, parse: (text: string) => T): Promise<{ result: T; provider: Provider }> {
