@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsNumber, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { KIND_KEYS, type Kind } from '../case-kinds';
 
 const trim = () => Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value));
@@ -26,4 +26,9 @@ export class SimilarDto {
   @ValidateNested({ each: true })
   @Type(() => AskedVarianceDto)
   variances: AskedVarianceDto[];
+}
+
+export class StandardsDto {
+  @trim() @IsString() @MinLength(2) @MaxLength(60) city: string;
+  @IsOptional() @IsIn(['house', 'other']) building?: 'house' | 'other';
 }

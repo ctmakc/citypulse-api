@@ -16,12 +16,15 @@ import {
 } from './cases.logic';
 import { failedStandards } from './from-check';
 import { lawNotes, NOTE_CLAUSES, type AskedNumber, type LawClause } from './notes';
-import type { AskedVarianceDto, SimilarDto } from './dto/similar.dto';
+import type { AskedVarianceDto, SimilarDto, StandardsDto } from './dto/similar.dto';
 
 const CLOSE = 6;
 const REFUSED = 4;
 /** Conditions and refusal grounds are counted over this many of the closest decisions. */
 const NEIGHBOURS = 60;
+/** Standards seen fewer times than this are left out: a handful of files says little about a city. */
+const STANDARDS_MIN = 10;
+const STANDARDS_SHOWN = 5;
 /** The four tests, the power to set conditions, who may appeal and by when. */
 const ALWAYS_LAW = ['planning-act:45(1)', 'planning-act:45(9)', 'planning-act:45(12)'];
 
@@ -68,6 +71,35 @@ export class CasesService {
        FROM kb.source s ORDER BY s.records DESC`,
     );
     return { sources: rows, cases: rows.reduce((n, r) => n + Number(r.withOutcome), 0) };
+  }
+
+  /**
+   * Standards named in earlier files of one city, most frequent first. The city's by-law is not in the base:
+   * this tells a clerk what to look for, with the share of files behind each number.
+   */
+  async standards(dto: StandardsDto) {
+    const rows = await this.read<{ kind: Kind; rule: string; unit: string; required: number; files: number; total: number }>(
+      `WITH seen AS (
+         SELECT v.kind, v.rule, v.unit, v.required, count(DISTINCT v.decision_id)::int AS files
+         FROM kb.variance v JOIN kb.decision d ON d.id = v.decision_id
+         WHERE lower(d.city) = lower($1) AND d.houses = $2 AND v.kind <> 'other'
+         GROUP BY 1, 2, 3, 4)
+       SELECT *, (sum(files) OVER (PARTITION BY kind, rule, unit))::int AS total FROM seen ORDER BY kind, files DESC, required`,
+      dto.city,
+      dto.building !== 'other',
+    );
+    const groups = new Map<string, { kind: Kind; label: string; rule: string; unit: string; files: number; seen: { value: number; files: number; share: number }[] }>();
+    for (const r of rows) {
+      const key = `${r.kind} ${r.rule} ${r.unit}`;
+      const g = groups.get(key) ?? { kind: r.kind, label: KINDS[r.kind], rule: r.rule, unit: r.unit, files: r.total, seen: [] };
+      if (g.seen.length < STANDARDS_SHOWN) g.seen.push({ value: r.required, files: r.files, share: Math.round((r.files / r.total) * 100) });
+      groups.set(key, g);
+    }
+    return {
+      city: dto.city,
+      standards: [...groups.values()].filter((g) => g.files >= STANDARDS_MIN).sort((a, b) => b.files - a.files),
+      note: 'Taken from earlier decisions, not from the by-law. The standard depends on the zone: confirm it in the by-law.',
+    };
   }
 
   async forPermit(tenantId: string, id: string) {

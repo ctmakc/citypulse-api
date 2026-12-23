@@ -42,6 +42,16 @@ describe('CasesService', () => {
     expect(v.usualConditions[0]).toMatchObject({ key: 'trees' });
   });
 
+  it('lists the standards earlier files name, and leaves out kinds seen in a handful of files', async () => {
+    const { prisma, service } = setup([]);
+    const row = (kind: string, required: number, files: number, total: number) => ({ kind, rule: 'min', unit: 'm', required, files, total });
+    prisma.$queryRawUnsafe.mockResolvedValueOnce([row('rear_yard', 7.5, 30, 40), row('rear_yard', 4, 10, 40), row('height', 3, 9, 9)] as never);
+    const r = await service.standards({ city: 'Kitchener' });
+    expect(r.standards).toHaveLength(1);
+    expect(r.standards[0]).toMatchObject({ kind: 'rear_yard', files: 40, seen: [{ value: 7.5, share: 75 }, { value: 4, share: 25 }] });
+    expect(r.note).toContain('confirm it in the by-law');
+  });
+
   it('says that a number within the standard needs no variance', async () => {
     const r = await setup([cand('a')]).service.similar({ variances: [{ kind: 'rear_yard', required: 6, proposed: 6.4 }] });
     expect(r.variances[0].cases).toEqual([]);

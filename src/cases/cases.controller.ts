@@ -1,10 +1,10 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Request, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Query, Request, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { JwtPayload } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CasesService } from './cases.service';
-import { SimilarDto } from './dto/similar.dto';
+import { SimilarDto, StandardsDto } from './dto/similar.dto';
 
 @ApiTags('cases')
 @Controller('cases')
@@ -15,6 +15,12 @@ export class CasesController {
   @ApiOperation({ summary: 'Where the decisions come from: licence, count, date (public)' })
   sources() {
     return this.service.sources();
+  }
+
+  @Get('standards')
+  @ApiOperation({ summary: 'Standards named in earlier files of a city, with the number of files (public)' })
+  standards(@Query() dto: StandardsDto) {
+    return this.service.standards(dto);
   }
 
   @Post('similar')
