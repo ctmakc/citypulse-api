@@ -135,8 +135,9 @@ export class CasesService {
   async forPermit(tenantId: string, id: string) {
     const app = await this.prisma.permitApplication.findFirst({ where: { id, tenantId } });
     if (!app) throw new NotFoundException('Application not found');
-    const { city, zone, variances } = failedStandards(app.check);
-    return this.similar({ city, zone, building: 'house', work: app.proposal, address: app.address, variances });
+    const { city, zone, variances, notes } = failedStandards(app.check);
+    const answer = await this.similar({ city, zone, building: 'house', work: app.proposal, address: app.address, variances });
+    return { ...answer, notes: [...answer.notes, ...notes] };
   }
 
   async similar(dto: SimilarDto) {

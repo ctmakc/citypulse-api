@@ -112,6 +112,16 @@ describe('CasesService', () => {
     await expect(service.sources()).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
+  it('shows earlier files for a small lot and says why a person checks it', async () => {
+    const { prisma, service } = setup([cand('a', { required: 9, proposed: 8 })]);
+    const lot = { rule: 'Minimum lot frontage', required: 'at least 7.5 m', proposed: '6.5 m', result: 'review', depends: true, explanation: 'An older lot can be smaller.', clause: 'Table 7-5', sourceUrl: 'https://x' };
+    const check = { ruleset: { label: 'City of Vaughan By-law 001-2021, R5 zone, minor variance' }, rules: [lot, { ...lot, rule: 'Minimum lot area', depends: undefined }, { ...lot, rule: 'Minimum rear yard' }] };
+    prisma.permitApplication.findFirst.mockResolvedValue({ check, proposal: '', address: '1 Test St' });
+    const r = await service.forPermit('t-1', 'p-1');
+    expect(r.variances.map((v) => v.kind)).toEqual(['lot_frontage']);
+    expect(r.notes).toEqual([{ kind: 'lot_frontage', text: 'An older lot can be smaller.', clause: 'Table 7-5', url: 'https://x' }]);
+  });
+
   it('does not open an application of another city', async () => {
     const { prisma, service } = setup([]);
     prisma.permitApplication.findFirst.mockResolvedValue(null);
