@@ -31,6 +31,10 @@ describe('AiService', () => {
     expect(PICTURE_PROVIDERS.length).toBeGreaterThanOrEqual(3);
   });
 
+  it('answers about a picture within a minute even when every model is silent', () => {
+    expect(PICTURE_PROVIDERS.reduce((sum, p) => sum + p.timeoutMs, 0)).toBeLessThanOrEqual(60000);
+  });
+
   it.each([
     ['429', () => Promise.resolve(refuse(429))],
     ['503', () => Promise.resolve(refuse(503))],

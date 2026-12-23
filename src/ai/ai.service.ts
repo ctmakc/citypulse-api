@@ -26,10 +26,11 @@ export const TEXT_PROVIDERS: Provider[] = [
   { ...NVIDIA, name: 'NVIDIA', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b', timeoutMs: 45000 },
 ];
 
+/** The applicant watches the form while a picture is read: 20 seconds each keep the whole wait within a minute. */
 export const PICTURE_PROVIDERS: Provider[] = [
   { ...GROQ, name: 'Groq Qwen', model: 'qwen/qwen3.8-27b', extra: { reasoning_effort: 'none' }, timeoutMs: 20000 },
-  { ...NVIDIA, name: 'NVIDIA', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b', timeoutMs: 45000 },
-  { ...NVIDIA, name: 'NVIDIA Gemma', model: 'google/gemma-3-12b-it', timeoutMs: 45000 },
+  { ...NVIDIA, name: 'NVIDIA', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b', timeoutMs: 20000 },
+  { ...NVIDIA, name: 'NVIDIA Gemma', model: 'google/gemma-3-12b-it', timeoutMs: 20000 },
 ];
 
 /** Tests answer for the models themselves: test/stand.mjs. Never in production. */
