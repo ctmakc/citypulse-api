@@ -53,14 +53,18 @@ describe('CasesService', () => {
     expect(r.note).toContain('confirm it in the by-law');
   });
 
-  it('names a standard only when earlier files settle it, and says so when they do not', async () => {
+  it('names one standard only when earlier files settle it, lists options when they do not, and says when there is nothing', async () => {
     const { prisma, service } = setup([]);
-    const rows = Array.from({ length: 12 }, (_, i) => ({ id: `d${i}`, address: `${i + 1} Oak Street`, required: 7.5, proposed: 6, text: 'rear yard' }));
+    const file = (i: number, required: number, proposed: number) => ({ id: `d${required}-${i}`, address: `${i + 1} Oak Street`, required, proposed, text: 'rear yard', fileNo: `A${i}`, url: `https://x/${i}`, year: 2020 });
+    const rows = [...Array.from({ length: 24 }, (_, i) => file(i, 7.5, 6)), ...Array.from({ length: 6 }, (_, i) => file(i, 4, 2)), ...Array.from({ length: 5 }, (_, i) => file(i, 7.5, 2))];
     prisma.$queryRawUnsafe.mockImplementation(((sql: string) => Promise.resolve(sql.includes('regclass') ? [{ oid: '1' }] : rows)) as never);
-    const r = await service.findStandards({ city: 'Kitchener', requests: [{ kind: 'rear_yard', proposed: 6 }, { kind: 'rear_yard', proposed: 2 }] });
-    expect(r.standards[0]).toMatchObject({ found: true, standard: 7.5, basis: { type: 'similar', files: 12, share: 100 } });
-    expect(r.standards[1]).toMatchObject({ found: false, standard: null, basis: null });
-    expect(r.standards[1].message).toContain('Standard not found');
+    const r = await service.findStandards({ city: 'Kitchener', requests: [{ kind: 'rear_yard', proposed: 6 }, { kind: 'rear_yard', proposed: 2 }, { kind: 'rear_yard', proposed: 9 }] });
+    expect(r.standards[0]).toMatchObject({ status: 'found', found: true, standard: 7.5, options: [], basis: { type: 'similar', files: 24, share: 100 }, check: { clause: 'Table 7-2', statesNumber: true } });
+    expect(r.standards[1]).toMatchObject({ status: 'options', found: false, standard: null, basis: null, check: null });
+    expect(r.standards[1].options.map((o) => o.value)).toEqual([7.5, 4]);
+    expect(r.standards[1].message).toContain('not the answer');
+    expect(r.standards[2]).toMatchObject({ status: 'not_found', found: false, standard: null, options: [] });
+    expect(r.cityNote?.text).toContain('85-1');
   });
 
   it('reads the shared rows once, and again only when a new base is loaded', async () => {

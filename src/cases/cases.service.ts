@@ -8,15 +8,19 @@ import {
   countThemes,
   departurePct,
   findStandard,
+  partOf,
   score,
+  standardOptions,
   SURE,
   toStats,
   whyClose,
   windowRows,
   type Asked,
   type CandidateRow,
+  type FoundStandard,
   type StandardRow,
 } from './cases.logic';
+import { cityNote, whereToCheck } from './bylaw-refs';
 import { failedStandards } from './from-check';
 import { lawNotes, NOTE_CLAUSES, type AskedNumber, type LawClause } from './notes';
 import type { AskedVarianceDto, FindStandardDto, SimilarDto, StandardsDto } from './dto/similar.dto';
@@ -53,6 +57,14 @@ interface FullRow {
   reasons: string | null;
   url: string;
   url_kind: string;
+}
+
+function standardMessage(found: FoundStandard | null, options: number, unit: string) {
+  if (found?.basis === 'street') return `All ${found.files} earlier files on this street name ${found.value} ${unit}. Confirm it in the by-law.`;
+  if (found) return `${found.agree} of ${found.files} earlier files with a close request name ${found.value} ${unit}. Confirm it in the by-law.`;
+  if (options === 1) return 'Earlier files do not settle the standard. This is a number to check, not the answer: open the zoning by-law for this zone.';
+  if (options) return 'Earlier files name different standards. These are options for a person to check, not the answer: open the zoning by-law for this zone.';
+  return 'Standard not found in earlier decisions. Open the zoning by-law for this zone.';
 }
 
 @Injectable()
@@ -135,7 +147,10 @@ export class CasesService {
     };
   }
 
-  /** The standard behind each requested number. When earlier files do not settle it, the answer says so and names no number. */
+  /**
+   * The standard behind each requested number. One number is given only when earlier files settle it.
+   * When they disagree, two or three numbers to check are listed; when there is nothing to go by, the answer says so.
+   */
   async findStandards(dto: FindStandardDto) {
     await this.dropOldShared();
     const standards = await Promise.all(
@@ -143,7 +158,8 @@ export class CasesService {
         const rule = r.rule ?? (MAX_KINDS.includes(r.kind) ? 'max' : 'min');
         const unit = r.unit ?? unitOf(r.kind);
         const rows = await this.readShared<StandardRow>(
-          `SELECT d.id, d.address, v.required::float8 AS required, v.proposed::float8 AS proposed, v.text
+          `SELECT d.id, d.address, v.required::float8 AS required, v.proposed::float8 AS proposed, v.text,
+                  d.file_no AS "fileNo", d.url, extract(year FROM coalesce(d.date, d.filed))::int AS year
            FROM kb.variance v JOIN kb.decision d ON d.id = v.decision_id
            WHERE lower(d.city) = $1 AND d.houses = $2 AND v.kind = $3 AND v.rule = $4 AND v.unit = $5
            ORDER BY d.id, v.required`,
@@ -153,16 +169,28 @@ export class CasesService {
           rule,
           unit,
         );
-        const found = r.kind === 'other' ? null : findStandard({ kind: r.kind, rule, proposed: r.proposed, text: r.text, address: dto.address }, rows);
-        const message = !found
-          ? 'Standard not found in earlier decisions. Open the zoning by-law for this zone.'
-          : found.basis === 'street'
-            ? `All ${found.files} earlier files on this street name ${found.value} ${unit}. Confirm it in the by-law.`
-            : `${found.agree} of ${found.files} earlier files with a close request name ${found.value} ${unit}. Confirm it in the by-law.`;
-        return { kind: r.kind, label: KINDS[r.kind], rule, unit, proposed: r.proposed, found: !!found, standard: found?.value ?? null, basis: found && { type: found.basis, files: found.files, agree: found.agree, share: found.share }, message };
+        const asked = { kind: r.kind, rule, proposed: r.proposed, text: r.text, address: dto.address };
+        const known = r.kind !== 'other';
+        const found = known ? findStandard(asked, rows) : null;
+        const check = (value: number) => whereToCheck(dto.city, { kind: r.kind, unit, part: partOf(r.kind, r.text), value });
+        const options = known && !found ? standardOptions(asked, rows).map((o) => ({ ...o, check: check(o.value) })) : [];
+        return {
+          kind: r.kind,
+          label: KINDS[r.kind],
+          rule,
+          unit,
+          proposed: r.proposed,
+          status: found ? 'found' : options.length ? 'options' : 'not_found',
+          found: !!found,
+          standard: found?.value ?? null,
+          basis: found && { type: found.basis, files: found.files, agree: found.agree, share: found.share },
+          check: found && check(found.value),
+          options,
+          message: standardMessage(found, options.length, unit),
+        };
       }),
     );
-    return { city: dto.city, standards };
+    return { city: dto.city, cityNote: cityNote(dto.city), standards };
   }
 
   async forPermit(tenantId: string, id: string) {
