@@ -383,6 +383,8 @@ model PermitApplication {
 
   events        PermitEvent[]
   files         PermitFile[]
+  inspections   PermitInspection[]
+  reviews       PermitReview[]
 
   @@index([tenantId, createdAt])
 }
@@ -433,6 +435,50 @@ model PermitEvent {
   note          String?
   /// The letter to the applicant this event produced: { subject, body, attachment? }.
   letter        Json?
+  createdAt     DateTime @default(now())
+
+  @@index([applicationId, createdAt])
+}
+
+/// One visit to the site after a building permit. Deleted with its application.
+model PermitInspection {
+  id            String   @id @default(uuid())
+  applicationId String
+  application   PermitApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  /// Stage id from permits/inspections.ts.
+  stage         String
+  /// REQUESTED, SCHEDULED, PASSED or FAILED.
+  status        String   @default("REQUESTED")
+  /// Day the applicant asked for and last day for the visit, YYYY-MM-DD.
+  askedFor      String?
+  dueOn         String?
+  day           String?
+  /// morning or afternoon.
+  slot          String?
+  inspector     String?
+  /// The checklist: [{ text, mark: yes | no | na | null }].
+  items         Json
+  note          String?
+  createdAt     DateTime @default(now())
+  doneAt        DateTime?
+
+  @@index([applicationId, createdAt])
+}
+
+/// A question to another department before the decision. Deleted with its application.
+model PermitReview {
+  id            String   @id @default(uuid())
+  applicationId String
+  application   PermitApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  department    String
+  question      String
+  dueOn         String
+  askedBy       String
+  /// NO_OBJECTION, CONDITIONS or OBJECTION.
+  opinion       String?
+  comment       String?
+  answeredBy    String?
+  answeredAt    DateTime?
   createdAt     DateTime @default(now())
 
   @@index([applicationId, createdAt])

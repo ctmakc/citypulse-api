@@ -14,7 +14,7 @@ const ENACTED =
   'https://www.vaughan.ca/sites/default/files/City%20of%20Vaughan%20Comprehensive%20Zoning%20By-law%20001-2021%20FINAL.pdf';
 const TABLE_7_4 = { sourceUrl: `${ENACTED}#page=110`, sourceNote: 'Opens page 110. Same value on page 111 of the current consolidation.' };
 const TABLE_6_2 = { sourceUrl: `${ENACTED}#page=83`, sourceNote: 'Opens page 83. Same value on pages 81-82 of the current consolidation.' };
-const SECTION_4_19 = { sourceUrl: ZBL, sourceNote: 'Opens the City folder: file 01, page 61. By-law 200-2024 deleted the older 33% row of Table 7-4.' };
+const SECTION_4_19 = { sourceUrl: ZBL };
 const MV_DOCS =
   'https://vaughancloud.sharepoint.com/:b:/s/zb/EVjycHnWnUpNh3OA6kEGPkMBRRnP6LzOZ7CL6IYASQASLA?e=PVaevi';
 const MV_PLAN =
@@ -82,7 +82,7 @@ export function zoningRules(lot: Lot, known: Known = {}): { rules: ZoningRule[];
     l.coverage && { id: 'Z-03', key: 'lotCoveragePct', rule: 'Maximum lot coverage', ...size, kind: 'max', unit: '%', ...l.coverage },
     { id: 'Z-04', key: 'heightM', rule: 'Maximum height', ...size, kind: 'max', unit: 'm', ...l.height },
     l.parking && { id: 'Z-05', key: 'parkingSpaces', rule: `Parking, ${HOUSE_NAME[row.house].toLowerCase()}`, clause: 'ZBL 001-2021 §6.3.5, Table 6-2', ...TABLE_6_2, kind: 'min', unit: 'spaces', ...l.parking },
-    l.landscape && { id: 'Z-06', key: 'frontLandscapePct', rule: 'Front yard landscaping', clause: 'ZBL 001-2021 §4.19.1', ...SECTION_4_19, kind: 'min', unit: '%', ...l.landscape },
+    l.landscape && { id: 'Z-06', key: 'frontLandscapePct', rule: 'Front yard landscaping', clause: 'ZBL 001-2021 §4.19.1', ...SECTION_4_19, sourceNote: `Opens the City folder: file 01, page 61.${row.zone === 'R3' ? ' By-law 200-2024 deleted the older 33% row of Table 7-4.' : ''}`, kind: 'min', unit: '%', ...l.landscape },
     { id: 'Z-07', key: 'frontYardM', rule: 'Minimum front yard', optional: true, ...yard, ...l.front },
     l.exterior && { id: 'Z-08', key: 'exteriorSideYardM', rule: 'Minimum exterior side yard', ...(lot.corner === 'yes' ? {} : { optional: true as const }), ...yard, ...l.exterior },
     { id: 'Z-09', key: 'lotFrontageM', rule: 'Minimum lot frontage', optional: true, ...size, kind: 'min', unit: 'm', ...l.frontage },
