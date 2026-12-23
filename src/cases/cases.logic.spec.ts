@@ -207,6 +207,10 @@ describe('standardOptions', () => {
   it('leaves out numbers from one or two files and numbers the request already meets', () => {
     expect(standardOptions(asked, [...rows(60, 1.2, 0.9), ...rows(2, 4, 0.9), ...rows(50, 0.6, 0.3)]).map((x) => x.value)).toEqual([1.2]);
   });
+  it('takes the year from the file number when the city gives no date', () => {
+    const undated = ['A09-001', 'A18-059', 'A14-046'].map((fileNo) => ({ id: fileNo, address: null, required: 1.2, proposed: 0.9, text: null, fileNo, url: `https://x/${fileNo}`, year: null }));
+    expect(standardOptions(asked, undated)[0]).toMatchObject({ lastYear: 2018, example: { fileNo: 'A18-059' } });
+  });
   it('is empty when no file speaks about the request', () => expect(standardOptions(asked, [])).toEqual([]));
 });
 

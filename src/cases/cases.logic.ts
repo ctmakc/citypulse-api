@@ -268,6 +268,12 @@ export function findStandard(asked: AskedStandard, rows: StandardRow[]): FoundSt
   return null;
 }
 
+/** Brampton publishes no dates, but the file number starts with the year: A14-046 is from 2014. */
+const yearOf = (r: StandardRow) => {
+  const m = /^A ?(\d{4}|\d{2})-/.exec(r.fileNo ?? '');
+  return r.year ?? (m ? Number(m[1].length === 2 ? `20${m[1]}` : m[1]) : null);
+};
+
 /** Two or three numbers a clerk should check when earlier files disagree, most frequent first. */
 export function standardOptions(asked: AskedStandard, rows: StandardRow[]): StandardOption[] {
   const p = pools(asked, rows);
@@ -283,10 +289,10 @@ export function standardOptions(asked: AskedStandard, rows: StandardRow[]): Stan
     .slice(0, OPTIONS_MAX)
     .filter(([value, w], i) => (i < OPTIONS_LEAST || w >= OPTION_WEIGHT * total) && ((files.get(value) ?? 0) >= OPTION_FILES || onStreet.has(value)))
     .map(([value]) => {
-      const named = p.rows.filter((r) => Math.abs(r.required - value) < 0.005).sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
+      const named = p.rows.filter((r) => Math.abs(r.required - value) < 0.005).sort((a, b) => (yearOf(b) ?? 0) - (yearOf(a) ?? 0));
       const last = named.find((r) => r.fileNo && r.url);
       const n = files.get(value) ?? 0;
-      return { value, files: n, of: p.same.files, share: Math.round((n / p.same.files) * 100), lastYear: named[0]?.year ?? null, example: last ? { fileNo: last.fileNo!, url: last.url! } : null };
+      return { value, files: n, of: p.same.files, share: Math.round((n / p.same.files) * 100), lastYear: named[0] ? yearOf(named[0]) : null, example: last ? { fileNo: last.fileNo!, url: last.url! } : null };
     })
     .sort((a, b) => b.files - a.files);
 }
