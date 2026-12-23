@@ -1,9 +1,10 @@
+import { HOUSE_NAME, limitsOf, type Known, type Lot, type Maybe } from './zones';
 import { BUILDING_DOCUMENTS } from './building-documents';
 import { CONDITIONS, KIND_NAME, conditionsFrom, documentsOf, isBuilding, type Answers, type PermitKind } from './building';
 
 /**
- * City of Vaughan rule set for a minor variance on a single detached dwelling
- * in the R3 zone. Every value was read from the City's public documents; the
+ * City of Vaughan rule set: documents for a minor variance and the limits of the
+ * residential zones (zones.ts). Every value was read from the City's public documents; the
  * reading log is docs/vaughan-intake-sources.md in the web repository.
  */
 const ZBL =
@@ -20,12 +21,12 @@ const MV_PLAN =
   'https://vaughancloud.sharepoint.com/:b:/s/zb/EfcJDU05WQ9FhiNXbb38i3ABbnK9arq4Ni6qu3f-z50HRA?e=YCbZ7s';
 
 export const RULESET = {
-  id: 'VAU-ZBL001-R3-MV',
-  version: '0.5',
-  label: 'City of Vaughan By-law 001-2021, R3 zone, minor variance',
+  id: 'VAU-ZBL001-MV',
+  version: '1.0',
+  label: 'City of Vaughan By-law 001-2021, minor variance',
   source: 'Office consolidation of By-law 001-2021, file 01 in the City folder, consolidation date 24 Feb 2026 in its header',
   sourceUrl: ZBL,
-  checkedOn: '2026-12-20',
+  checkedOn: '2026-12-22',
 };
 
 export const MEASUREMENTS = [
@@ -35,7 +36,14 @@ export const MEASUREMENTS = [
   'heightM',
   'parkingSpaces',
   'frontLandscapePct',
+  'frontYardM',
+  'exteriorSideYardM',
+  'lotFrontageM',
+  'lotAreaM2',
 ] as const;
+/** The six a description and the drawings are read for. The others come from the form or a clerk. */
+export const READ_MEASUREMENTS = MEASUREMENTS.slice(0, 6) as unknown as ReadMeasurement[];
+export type ReadMeasurement = 'rearYardM' | 'sideYardM' | 'lotCoveragePct' | 'heightM' | 'parkingSpaces' | 'frontLandscapePct';
 export type Measurement = (typeof MEASUREMENTS)[number];
 
 export interface ZoningRule {
@@ -50,17 +58,38 @@ export interface ZoningRule {
   limit: number;
   /** A yard within 90% of the limit may need no variance: Planning Act, s. 34 (1.4). */
   setback?: true;
-  unit: 'm' | '%' | 'spaces';
+  unit: 'm' | '%' | 'spaces' | 'm²';
+  /** What changed the limit, in our own words. */
+  note?: string;
+  relaxed?: Maybe[];
+  strict?: Maybe[];
+  /** Left out of the check when nobody gave the number, except for a new house. */
+  optional?: true;
 }
 
-export const ZONING_RULES: ZoningRule[] = [
-  { id: 'Z-01', setback: true, key: 'rearYardM', rule: 'Minimum rear yard', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'min', limit: 6, unit: 'm' },
-  { id: 'Z-02', setback: true, key: 'sideYardM', rule: 'Minimum interior side yard', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'min', limit: 1.2, unit: 'm' },
-  { id: 'Z-03', key: 'lotCoveragePct', rule: 'Maximum lot coverage', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'max', limit: 50, unit: '%' },
-  { id: 'Z-04', key: 'heightM', rule: 'Maximum height', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'max', limit: 9.5, unit: 'm' },
-  { id: 'Z-05', key: 'parkingSpaces', rule: 'Parking, single detached dwelling', clause: 'ZBL 001-2021 §6.3.5, Table 6-2', ...TABLE_6_2, kind: 'min', limit: 2, unit: 'spaces' },
-  { id: 'Z-06', key: 'frontLandscapePct', rule: 'Front yard landscaping (lot frontage 12 m or more)', clause: 'ZBL 001-2021 §4.19.1(2)(b)', ...SECTION_4_19, kind: 'min', limit: 50, unit: '%' },
-];
+/** The rules for one lot. Empty when the zone or the kind of house is not known. */
+export function zoningRules(lot: Lot, known: Known = {}): { rules: ZoningRule[]; notCompared: string[] } {
+  const found = limitsOf(lot, known);
+  if (!found) return { rules: [], notCompared: [] };
+  const { row, limits: l, notCompared } = found;
+  // The enacted PDF opens on the exact page. It was compared with today's text for R3 only.
+  const table = row.zone === 'R3' ? TABLE_7_4 : { sourceUrl: ZBL, sourceNote: `Opens the City folder: file 01, page ${row.page}.` };
+  const size = { clause: `ZBL 001-2021 ${row.clause} (${row.zone})`, ...table };
+  const yard = { ...size, kind: 'min' as const, unit: 'm' as const, setback: true as const };
+  const rules: (ZoningRule | undefined)[] = [
+    { id: 'Z-01', key: 'rearYardM', rule: 'Minimum rear yard', ...yard, ...l.rear },
+    { id: 'Z-02', key: 'sideYardM', rule: 'Minimum interior side yard', ...yard, ...l.side },
+    l.coverage && { id: 'Z-03', key: 'lotCoveragePct', rule: 'Maximum lot coverage', ...size, kind: 'max', unit: '%', ...l.coverage },
+    { id: 'Z-04', key: 'heightM', rule: 'Maximum height', ...size, kind: 'max', unit: 'm', ...l.height },
+    l.parking && { id: 'Z-05', key: 'parkingSpaces', rule: `Parking, ${HOUSE_NAME[row.house].toLowerCase()}`, clause: 'ZBL 001-2021 §6.3.5, Table 6-2', ...TABLE_6_2, kind: 'min', unit: 'spaces', ...l.parking },
+    l.landscape && { id: 'Z-06', key: 'frontLandscapePct', rule: 'Front yard landscaping', clause: 'ZBL 001-2021 §4.19.1', ...SECTION_4_19, kind: 'min', unit: '%', ...l.landscape },
+    { id: 'Z-07', key: 'frontYardM', rule: 'Minimum front yard', optional: true, ...yard, ...l.front },
+    l.exterior && { id: 'Z-08', key: 'exteriorSideYardM', rule: 'Minimum exterior side yard', ...(lot.corner === 'yes' ? {} : { optional: true as const }), ...yard, ...l.exterior },
+    { id: 'Z-09', key: 'lotFrontageM', rule: 'Minimum lot frontage', optional: true, ...size, kind: 'min', unit: 'm', ...l.frontage },
+    { id: 'Z-10', key: 'lotAreaM2', rule: 'Minimum lot area', optional: true, ...size, kind: 'min', unit: 'm²', ...l.area },
+  ];
+  return { rules: rules.filter((r) => !!r), notCompared };
+}
 
 export interface DocumentRule {
   id: string;
@@ -107,11 +136,12 @@ export const documentName = (id: string | null) => DOCUMENT_RULES.find((d) => d.
 /** A house or an addition is measured against the yards of the zone. Decks, suites and demolition are not. */
 export const zoningApplies = (kind: PermitKind) => kind === 'minor_variance' || kind === 'new_house' || kind === 'addition';
 
-export function rulesetOf(kind: PermitKind): Omit<typeof RULESET, 'sourceUrl'> & { sourceUrl: string } {
-  if (!isBuilding(kind)) return RULESET;
+export function rulesetOf(kind: PermitKind, lot?: Lot): Omit<typeof RULESET, 'sourceUrl'> & { sourceUrl: string } {
+  const zone = lot && limitsOf(lot) && zoningApplies(kind) ? lot.zone : null;
+  if (!isBuilding(kind)) return zone ? { ...RULESET, id: `VAU-ZBL001-${zone}-MV`, label: `City of Vaughan By-law 001-2021, ${zone} zone, minor variance` } : RULESET;
   return {
-    id: `VAU-BP-${kind}`, version: '1.0', checkedOn: '2026-12-22',
-    label: `City of Vaughan, documents for a ${KIND_NAME[kind]}${zoningApplies(kind) ? ', and the R3 zone of By-law 001-2021' : ''}`,
+    id: `VAU-BP-${kind}${zone ? `-${zone}` : ''}`, version: '1.1', checkedOn: '2026-12-22',
+    label: `City of Vaughan, documents for a ${KIND_NAME[kind]}${zone ? `, and the ${zone} zone of By-law 001-2021` : ''}`,
     source: 'By-law 168-2024 and the building permit pages of the City',
     sourceUrl: 'https://www.vaughan.ca/sites/default/files/2024-10/168-2024.pdf',
   };

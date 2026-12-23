@@ -1,4 +1,4 @@
-import type { Measurement } from '../permit-rules';
+import type { ReadMeasurement as Measurement } from '../permit-rules';
 import { LABELS, assignNumbers, byPosition, findNumbers, skippedNumbers, type Candidate, type ExtractedValues } from '../read-numbers';
 
 /** What a document is called on its own pages. The longest title found wins. */

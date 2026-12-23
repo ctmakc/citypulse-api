@@ -22,6 +22,7 @@ import {
   type CheckResult,
   type Values,
 } from './permit-check';
+import type { Lot } from './zones';
 import { zoningApplies } from './permit-rules';
 import { EXTRACTION_PROMPT, assignNumbers, byPosition, doubtSkipped, findNumbers, readingTask, skippedNumbers } from './read-numbers';
 
@@ -61,6 +62,7 @@ export class PermitsService implements OnApplicationBootstrap {
         septic: dto.septic ?? false,
         condo: dto.condo ?? false,
         measurements: asJson({ ...dto.measurements }),
+        ...(dto.lot ? { lot: asJson({ ...dto.lot }) } : {}),
       },
     });
     await this.files.attach(app, dto.batch, dto.files);
@@ -224,11 +226,13 @@ export class PermitsService implements OnApplicationBootstrap {
     const numbers = stated(dto.measurements);
     const confirmed = { ...(app.confirmed as object | null), ...numbers };
     const before = app.check as unknown as CheckResult | null;
-    const input = { ...this.inputOf(app), confirmed, files: await this.files.forCheck(id) };
+    const lot = dto.lot ? { ...dto.lot } : undefined;
+    const input = { ...this.inputOf(app), ...(lot ? { lot } : {}), confirmed, files: await this.files.forCheck(id) };
     const check = runCheck(input, before?.read ?? {}, { model: before?.model ?? null, summary: before?.summary ?? null });
-    await this.prisma.permitApplication.update({ where: { id }, data: { confirmed: asJson(confirmed), check: asJson(check) } });
+    await this.prisma.permitApplication.update({ where: { id }, data: { confirmed: asJson(confirmed), ...(lot ? { lot: asJson(lot) } : {}), check: asJson(check) } });
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     const settled = [
+      ...(lot ? [`zone: ${check.zone?.code ? `${check.zone.code}, ${check.zone.house?.toLowerCase()}` : 'not known'}`] : []),
       ...(dto.files?.length ? [`files looked at: ${dto.files.length}`] : []),
       ...check.rules.filter((r) => r.key in numbers).map((r) => `${r.rule.toLowerCase()}: ${r.proposed}`),
     ];
@@ -261,6 +265,7 @@ export class PermitsService implements OnApplicationBootstrap {
   private inputOf(app: PermitApplication): CheckInput {
     return {
       kind: app.kind as PermitKind,
+      ...(app.lot ? { lot: app.lot as unknown as Lot } : {}),
       answers: (app.answers as Answers | null) ?? {},
       documents: app.documents,
       septic: app.septic,

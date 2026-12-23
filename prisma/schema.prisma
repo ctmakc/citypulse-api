@@ -365,6 +365,8 @@ model PermitApplication {
   confirmed     Json?
   /// Answers about the property and the work: { question id: yes | no | unsure }.
   answers       Json?
+  /// Zone, kind of house and facts about the lot (permits/zones.ts).
+  lot           Json?
   /// When every required document was there for the first time. The review time runs from here.
   completeAt    DateTime?
   /// Last day for the decision, YYYY-MM-DD.

@@ -18,7 +18,8 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { ConfirmDto, CreatePermitDto, DecisionDto, ReferenceParam, RespondDto } from './dto/permit.dto';
 import { BUILDING_KINDS, CONDITIONS, KIND_NAME, QUESTIONS, documentsOf, reviewTime } from './building';
-import { DOCUMENT_RULES, RULESET, ZONING_RULES } from './permit-rules';
+import { DOCUMENT_RULES, RULESET, zoningRules } from './permit-rules';
+import { FIRST_LOT, HOUSE_NAME, LOT_QUESTION_TEXT, ZONES, housesOf, ZONE_CODES } from './zones';
 import { PermitsService } from './permits.service';
 
 const HOUR = 3_600_000;
@@ -33,7 +34,8 @@ export class PermitsController {
   @ApiOperation({ summary: 'Rules and documents the check uses (public)' })
   ruleset() {
     return {
-      ...RULESET, zoning: ZONING_RULES, documents: DOCUMENT_RULES, questions: QUESTIONS,
+      ...RULESET, zoning: zoningRules(FIRST_LOT).rules.map(({ relaxed: _relaxed, strict: _strict, ...r }) => r),
+      zones: ZONES, houses: HOUSE_NAME, housesByZone: Object.fromEntries(ZONE_CODES.map((z) => [z, housesOf(z)])), lotQuestions: LOT_QUESTION_TEXT, documents: DOCUMENT_RULES, questions: QUESTIONS,
       building: BUILDING_KINDS.map((kind) => ({ kind, name: KIND_NAME[kind], review: reviewTime(kind), documents: documentsOf(kind).map(({ titles: _titles, ...d }) => ({ ...d, whenText: CONDITIONS[d.when] })) })),
     };
   }
