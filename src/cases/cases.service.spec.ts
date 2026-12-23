@@ -1,0 +1,63 @@
+import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import type { PrismaService } from '../prisma/prisma.service';
+import { CasesService } from './cases.service';
+
+const cand = (id: string, over = {}) => ({
+  id, city: 'Vaughan', body: 'CoA', zone: 'R3', building: 'detached', houses: true, date: '2025-05-01', outcome: 'approved', pick: 'random',
+  required: 7.5, proposed: 6, unit: 'm', departure: 20, variance_count: 1, has_reasons: true, has_conditions: true, ...over,
+});
+const full = (id: string) => ({
+  id, city: 'Vaughan', body: 'CoA', file_no: id, address: '1 Test St', zone: 'R3', date: '2025-05-01', summary: 's', outcome: 'approved',
+  outcome_text: 'Approved', conditions: ['That a tree permit be obtained'], tests: null, reasons: 'The variance is not minor.', url: `https://x/${id}`, url_kind: 'decision',
+});
+
+function setup(rows: ReturnType<typeof cand>[]) {
+  const prisma = {
+    permitApplication: { findFirst: jest.fn() },
+    $queryRawUnsafe: jest.fn((sql: string, ...args: unknown[]) => {
+      if (sql.includes('AS as_of')) return Promise.resolve([{ cases: 100, numbers: 50, as_of: '2026-12-22' }]);
+      if (sql.includes('DISTINCT ON')) return Promise.resolve(rows);
+      if (sql.includes('ANY($1::text[])') && sql.includes('kb.decision')) return Promise.resolve((args[0] as string[]).map(full));
+      return Promise.resolve([]);
+    }),
+  };
+  return { prisma, service: new CasesService(prisma as unknown as PrismaService) };
+}
+const ask = { city: 'Vaughan', zone: 'R3', variances: [{ kind: 'rear_yard' as const, required: 6, proposed: 4.8 }] };
+
+describe('CasesService', () => {
+  it('returns close files with links, refusals apart, and a share without the hand-picked refusals', async () => {
+    const rows = [
+      ...Array.from({ length: 24 }, (_, i) => cand(`a${i}`)),
+      cand('r1', { outcome: 'refused', departure: 70, city: 'Ottawa', zone: 'R1' }),
+      cand('r2', { outcome: 'refused', pick: 'extra', departure: 70, city: 'Ottawa', zone: 'R1' }),
+    ];
+    const [v] = (await setup(rows).service.similar(ask)).variances;
+    expect(v.departurePct).toBe(20);
+    expect(v.stats).toMatchObject({ sample: 24, refused: 0, small: false });
+    expect(v.cases).toHaveLength(6);
+    expect(v.cases[0].url).toMatch(/^https:/);
+    expect(v.cases[0].why).toContain('same zone R3');
+    expect(v.refused.map((c) => c.id).sort()).toEqual(['r1', 'r2']);
+    expect(v.usualConditions[0]).toMatchObject({ key: 'trees' });
+  });
+
+  it('says that a number within the standard needs no variance', async () => {
+    const r = await setup([cand('a')]).service.similar({ variances: [{ kind: 'rear_yard', required: 6, proposed: 6.4 }] });
+    expect(r.variances[0].cases).toEqual([]);
+    expect(r.variances[0].note).toContain('no variance is needed');
+  });
+
+  it('answers 503 while the base is not loaded', async () => {
+    const { prisma, service } = setup([]);
+    prisma.$queryRawUnsafe.mockRejectedValue(new Error('relation "kb.source" does not exist'));
+    await expect(service.sources()).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  it('does not open an application of another city', async () => {
+    const { prisma, service } = setup([]);
+    prisma.permitApplication.findFirst.mockResolvedValue(null);
+    await expect(service.forPermit('t-2', 'p-1')).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.permitApplication.findFirst).toHaveBeenCalledWith({ where: { id: 'p-1', tenantId: 't-2' } });
+  });
+});
