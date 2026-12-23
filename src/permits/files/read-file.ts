@@ -10,6 +10,8 @@ export interface FileReading {
   docId: string | null;
   /** 'title': its name is written in the file. 'model': the language model thinks so. */
   docFrom: 'title' | 'model' | null;
+  /** Titles of other documents that stand alone on a line: a set of drawings in one file. */
+  also?: string[];
   values: ExtractedValues;
   /** 'text' for a PDF with text, 'picture' for a photo or a scan. */
   source: 'text' | 'picture' | null;
@@ -30,6 +32,12 @@ export function titleIn(text: string, docs: Titled[]): string | null {
   const top = own.filter((h) => h.at < 200);
   const ids = new Set((top.length ? top : own).map((h) => h.id));
   return ids.size === 1 ? [...ids][0] : null;
+}
+
+/** Every document whose title is a whole line of the file, a sheet number aside ("A2 Foundation plan"). */
+export function sheetsIn(text: string, docs: Titled[]): string[] {
+  const lines = new Set(text.split('\n').map((l) => plain(l).replace(/^ (?:(?:sheet|dwg|drawing) )?[a-z]?\d{1,3} /, ' ')));
+  return docs.filter((d) => d.titles.some((t) => lines.has(plain(t)))).map((d) => d.id);
 }
 
 const WORDS: Record<Measurement, RegExp> = {

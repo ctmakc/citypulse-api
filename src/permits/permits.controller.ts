@@ -17,6 +17,7 @@ import type { JwtPayload } from '../auth/decorators/current-user.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { ConfirmDto, CreatePermitDto, DecisionDto, ReferenceParam, RespondDto } from './dto/permit.dto';
+import { BUILDING_KINDS, CONDITIONS, KIND_NAME, QUESTIONS, documentsOf, reviewTime } from './building';
 import { DOCUMENT_RULES, RULESET, ZONING_RULES } from './permit-rules';
 import { PermitsService } from './permits.service';
 
@@ -31,7 +32,10 @@ export class PermitsController {
   @Get('ruleset')
   @ApiOperation({ summary: 'Rules and documents the check uses (public)' })
   ruleset() {
-    return { ...RULESET, zoning: ZONING_RULES, documents: DOCUMENT_RULES };
+    return {
+      ...RULESET, zoning: ZONING_RULES, documents: DOCUMENT_RULES, questions: QUESTIONS,
+      building: BUILDING_KINDS.map((kind) => ({ kind, name: KIND_NAME[kind], review: reviewTime(kind), documents: documentsOf(kind).map(({ titles: _titles, ...d }) => ({ ...d, whenText: CONDITIONS[d.when] })) })),
+    };
   }
 
   @Post()
@@ -103,6 +107,16 @@ export class PermitsController {
   @ApiOperation({ summary: 'A clerk settles doubtful files and numbers; the comparison runs again' })
   confirm(@Request() req: Req, @Param('id') id: string, @Body() dto: ConfirmDto) {
     return this.service.confirm(req.user.tenantId, id, req.user.userId, dto);
+  }
+
+  @Post(':id/complete')
+  @HttpCode(200)
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.CITY_MANAGER, UserRole.OWNER)
+  @ApiOperation({ summary: 'A clerk accepts a building permit application as complete; the time for the decision starts' })
+  complete(@Request() req: Req, @Param('id') id: string) {
+    return this.service.complete(req.user.tenantId, id, req.user.userId);
   }
 
   @Post(':id/recheck')

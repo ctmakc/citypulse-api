@@ -5,6 +5,7 @@ import type { CheckResult } from './permit-check';
 export interface DecisionRecord {
   city: string;
   reference: string;
+  kind: string;
   address: string;
   proposal: string;
   approved: boolean;
@@ -37,7 +38,7 @@ export function decisionPdf(d: DecisionRecord): Promise<Buffer> {
   doc.font('Helvetica').fontSize(10.5).fillColor(SOFT).text(plain(d.city));
   doc.moveDown(0.6).font('Helvetica-Bold').fontSize(24).fillColor(INK).text(d.approved ? 'Decision: approved' : 'Decision: declined');
   doc.moveDown(0.5);
-  for (const [k, v] of [['Reference', d.reference], ['Property', d.address], ['Received', longDate(d.receivedAt)], ['Decided', `${longDate(d.decidedAt)}, by ${d.decidedBy}`]]) {
+  for (const [k, v] of [['Reference', d.reference], ['Kind', d.kind], ['Property', d.address], ['Received', longDate(d.receivedAt)], ['Decided', `${longDate(d.decidedAt)}, by ${d.decidedBy}`]]) {
     const y = doc.y;
     doc.font('Helvetica').fontSize(10.5).fillColor(SOFT).text(k, 54, y, { width: 90 });
     doc.fillColor(INK).text(plain(v), 144, y, { width: width - 90, lineGap: 3 });
@@ -47,7 +48,7 @@ export function decisionPdf(d: DecisionRecord): Promise<Buffer> {
   head('What was asked for');
   text(d.proposal);
 
-  if (d.check) {
+  if (d.check?.rules.length) {
     head('Zoning standards');
     const cols = [54, 214, 330, 410];
     const line = (cells: string[], bold = false) => {

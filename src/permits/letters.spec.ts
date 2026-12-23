@@ -24,7 +24,7 @@ describe('letters', () => {
 describe('decision record', () => {
   it('is a PDF even with a long reason and characters the font does not have', async () => {
     const check = runCheck({ documents: [], septic: false, condo: false, measurements: { rearYardM: 4.8 }, proposal: '' });
-    const pdf = await decisionPdf({ ...app, city: 'City', proposal: 'Привет 房 ≥ '.repeat(80), approved: false, note: 'long text '.repeat(700), decidedBy: 'Clerk', decidedAt: app.createdAt, receivedAt: app.createdAt, check });
+    const pdf = await decisionPdf({ ...app, city: 'City', kind: 'minor variance', proposal: 'Привет 房 ≥ '.repeat(80), approved: false, note: 'long text '.repeat(700), decidedBy: 'Clerk', decidedAt: app.createdAt, receivedAt: app.createdAt, check });
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
     expect(pdf.length).toBeGreaterThan(3000);
   });

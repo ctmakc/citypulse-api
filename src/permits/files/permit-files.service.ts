@@ -5,11 +5,12 @@ import { AiService } from '../../ai/ai.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertOpenTenant } from '../../tenants/open-tenant';
 import type { CheckedFile } from '../permit-check';
-import { DOCUMENT_RULES } from '../permit-rules';
+import type { PermitKind } from '../building';
+import { documentName as nameOf, titlesOf, zoningApplies } from '../permit-rules';
 import { cleanName, kindOf } from './file-kind';
 import { readPdf } from './pdf';
 import {
-  PICTURE_PROMPT, filePrompt, fileTask, numbersIn, titleIn, valuesByWords, valuesFrom,
+  PICTURE_PROMPT, filePrompt, fileTask, numbersIn, sheetsIn, titleIn, valuesByWords, valuesFrom,
   type FileReading,
 } from './read-file';
 
@@ -28,14 +29,13 @@ export const FILE_FIELDS = {
 } satisfies Prisma.PermitFileSelect;
 export type FileRow = Prisma.PermitFileGetPayload<{ select: typeof FILE_FIELDS }>;
 
-const nameOf = (id: string | null) => DOCUMENT_RULES.find((d) => d.id === id)?.name ?? 'another document';
-
 /** Why a person has to look at this file; null when nothing is in doubt. */
 export function doubtOf(f: Pick<FileRow, 'docId' | 'docFrom' | 'status' | 'reading'>): string | null {
   if (f.docFrom === 'staff') return null;
   const r = f.reading as unknown as FileReading | null;
   if (f.status !== 'READ' || !r) return r?.note ?? 'The file was not read.';
   if (!f.docId) return 'The file matches no document on the list.';
+  if (r.also?.includes(f.docId)) return null;
   if (r.docId && r.docId !== f.docId) return `Sent as ${nameOf(f.docId)}, but it looks like ${nameOf(r.docId)}.`;
   if (!r.docId) return `The name “${nameOf(f.docId)}” was not found in the file.`;
   if (r.docFrom === 'model') return 'The document type was recognised by the language model, not by its title.';
@@ -45,7 +45,7 @@ export function doubtOf(f: Pick<FileRow, 'docId' | 'docFrom' | 'status' | 'readi
 /** What the applicant may see about a file. */
 export const publicFile = (f: FileRow) => ({
   id: f.id, name: f.name, size: f.size, docId: f.docId, version: f.version, replaced: !!f.replacedAt,
-  status: f.status, doubt: f.status === 'READING' ? null : doubtOf(f), createdAt: f.createdAt,
+  also: (f.reading as unknown as FileReading | null)?.also ?? [], status: f.status, doubt: f.status === 'READING' ? null : doubtOf(f), createdAt: f.createdAt,
   numbers: Object.entries((f.reading as unknown as FileReading | null)?.values ?? {}).map(([key, v]) => ({ key, value: v.value, sure: !v.unsure && !v.approximate })),
 });
 
@@ -60,7 +60,7 @@ export class PermitFilesService {
   ) {}
 
   /** Takes one file and starts reading it. It belongs to nobody until an application is sent with it. */
-  async upload(dto: { tenantId: string; batch: string }, file: { originalname: string; buffer: Buffer } | undefined) {
+  async upload(dto: { tenantId: string; batch: string; kind?: PermitKind }, file: { originalname: string; buffer: Buffer } | undefined) {
     if (!file?.buffer.length) throw new BadRequestException('Choose a file to upload.');
     await assertOpenTenant(this.prisma, dto.tenantId);
     const mime = kindOf(file.buffer);
@@ -74,7 +74,7 @@ export class PermitFilesService {
     if ((own._sum.size ?? 0) + file.buffer.length > MAX_TENANT_BYTES) throw new PayloadTooLargeException('This demo city has used its space for files.');
     if ((all._sum.size ?? 0) + file.buffer.length > MAX_ALL_BYTES) throw new HttpException('File storage is full. Please try again in an hour.', 507);
     const row = await this.prisma.permitFile.create({
-      data: { tenantId: dto.tenantId, batch: dto.batch, name: cleanName(file.originalname), mime, size: file.buffer.length, data: new Uint8Array(file.buffer) },
+      data: { tenantId: dto.tenantId, batch: dto.batch, kind: dto.kind ?? 'minor_variance', name: cleanName(file.originalname), mime, size: file.buffer.length, data: new Uint8Array(file.buffer) },
       select: FILE_FIELDS,
     });
     this.start(row.id);
@@ -129,6 +129,7 @@ export class PermitFilesService {
     const rows = await this.prisma.permitFile.findMany({ where, select: FILE_FIELDS, orderBy: { createdAt: 'asc' } });
     return rows.map((f) => ({
       id: f.id, name: f.name, version: f.version, docId: f.docId, doubt: doubtOf(f),
+      also: (f.reading as unknown as FileReading | null)?.also,
       values: (f.reading as unknown as FileReading | null)?.values ?? {},
     }));
   }
@@ -168,10 +169,17 @@ export class PermitFilesService {
     return work;
   }
 
+  /** Files whose reading a restart cut off, for forms that are still open. The rest is read with the check. */
+  async resume(): Promise<void> {
+    const cut = await this.prisma.permitFile.findMany({ where: { status: 'READING', applicationId: null }, select: { id: true }, take: 200 });
+    for (const { id } of cut) await this.read(id);
+  }
+
   async read(id: string): Promise<void> {
-    const file = await this.prisma.permitFile.findUnique({ where: { id }, select: { tenantId: true, name: true, mime: true, data: true } });
+    const file = await this.prisma.permitFile.findUnique({ where: { id }, select: { tenantId: true, kind: true, name: true, mime: true, data: true } });
     if (!file) return;
     const reading: FileReading = { docId: null, docFrom: null, values: {}, source: null, pages: null, model: null, note: null };
+    const docs = titlesOf(file.kind as PermitKind);
     let text = '';
     try {
       const allowed = (await this.prisma.permitFile.count({ where: { tenantId: file.tenantId, status: { not: 'READING' } } })) < MAX_MODEL_READINGS_PER_TENANT;
@@ -192,18 +200,22 @@ export class PermitFilesService {
         reading.model = `${seen.model} (${seen.provider})`;
       }
       if (!/[a-z]{3}/i.test(text)) throw new Error('No readable text was found in the file.');
-      const { flat, numbers } = numbersIn(text);
-      reading.docId = titleIn(text, DOCUMENT_RULES);
+      const { flat, numbers: found } = numbersIn(text);
+      const numbers = zoningApplies(file.kind as PermitKind) ? found : [];
+      reading.docId = titleIn(text, docs);
+      const sheets = sheetsIn(text, docs);
+      reading.docId ??= sheets[0] ?? null;
+      reading.also = sheets.filter((id) => id !== reading.docId);
       if (reading.docId) reading.docFrom = 'title';
       // Nothing left to ask when the title is there and the page has no numbers for the by-law.
       if (!reading.docId || numbers.length) {
         try {
           if (!allowed) throw new Error('reading limit of the city');
-          const reply = await this.ai.completeJson(filePrompt(DOCUMENT_RULES), fileTask(file.name, flat, numbers));
+          const reply = await this.ai.completeJson(filePrompt(docs), fileTask(file.name, flat, numbers));
           reading.model ??= `${reply.model} (${reply.provider})`;
           reading.values = valuesFrom(reply.json.numbers, numbers, reading.source === 'picture');
           const said = reply.json.document;
-          if (!reading.docId && typeof said === 'string' && DOCUMENT_RULES.some((d) => d.id === said)) Object.assign(reading, { docId: said, docFrom: 'model' });
+          if (!reading.docId && typeof said === 'string' && docs.some((d) => d.id === said)) Object.assign(reading, { docId: said, docFrom: 'model' });
         } catch (err) {
           this.logger.warn(`Model step skipped for file ${id}: ${(err as Error).message}`);
           reading.values = valuesByWords(numbers);
