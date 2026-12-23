@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline';
 import { createGunzip } from 'node:zlib';
 import { Client } from 'pg';
 import { KIND_KEYS, workType } from './case-kinds';
-import { departurePct } from './cases.logic';
+import { addressKey, departurePct } from './cases.logic';
 import { ddl } from './schema';
 
 interface RawVariance {
@@ -74,8 +74,8 @@ async function main() {
         if (u) variances.push([d.id, u.kind, u.required, u.proposed, u.unit, u.rule, u.departure, u.clause ?? null, u.text ?? null]);
       }
       return [
-        d.id, d.source, d.city, d.body, d.file_no ?? null, d.address ?? null, d.zone ?? null, d.building ?? null,
-        HOUSES.includes(d.building as string), workType(d.summary as string)?.key ?? null, d.date ?? null, d.summary ?? null,
+        d.id, d.source, d.city, d.body, d.file_no ?? null, d.address ?? null, addressKey(d.address as string), d.zone ?? null, d.building ?? null,
+        HOUSES.includes(d.building as string), workType(d.summary as string)?.key ?? null, d.date ?? null, d.date_received ?? null, d.summary ?? null,
         d.outcome, d.outcome_raw ?? null, d.conditions ?? [], d.tests ? JSON.stringify(d.tests) : null, d.reasons ?? null,
         d.url, d.url_kind ?? 'dataset', d.pick ?? 'extra', Math.max(1, all.length),
       ];
@@ -83,7 +83,7 @@ async function main() {
     await insert(
       db,
       'kb_new.decision',
-      ['id', 'source', 'city', 'body', 'file_no', 'address', 'zone', 'building', 'houses', 'work', 'date', 'summary', 'outcome',
+      ['id', 'source', 'city', 'body', 'file_no', 'address', 'address_key', 'zone', 'building', 'houses', 'work', 'date', 'filed', 'summary', 'outcome',
         'outcome_text', 'conditions', 'tests', 'reasons', 'url', 'url_kind', 'pick', 'variance_count'],
       decisions,
     );

@@ -1,5 +1,5 @@
 import { CONDITION_THEMES, REFUSAL_THEMES, workType } from './case-kinds';
-import { bySize, countable, countThemes, departurePct, score, toStats, wilson, windowRows, type CandidateRow, type Outcome } from './cases.logic';
+import { addressKey, bySize, countable, countThemes, departurePct, score, toStats, wilson, windowRows, type CandidateRow, type Outcome } from './cases.logic';
 import { failedStandards } from './from-check';
 import { usable } from './load-cases';
 
@@ -121,4 +121,13 @@ describe('question from a stored check', () => {
     });
   });
   it('is empty before the check has run', () => expect(failedStandards(null).variances).toEqual([]));
+});
+
+describe('address', () => {
+  it('matches one place written in two ways and refuses a block without a number', () => {
+    expect(addressKey('57 Randolph Road, Vaughan')).toBe('57 randolph rd');
+    expect(addressKey('57 RANDOLPH RD')).toBe('57 randolph rd');
+    expect(addressKey('12 Avenue Road')).toBe('12 avenue rd');
+    expect(addressKey('Block 2, Plan 58M-288')).toBeNull();
+  });
 });

@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, ServiceUnavailableException } from '@nes
 import { PrismaService } from '../prisma/prisma.service';
 import { CONDITION_THEMES, KINDS, MAX_KINDS, REFUSAL_THEMES, SETBACKS, workType, type Kind } from './case-kinds';
 import {
+  addressKey,
   bySize,
   countable,
   countThemes,
@@ -29,6 +30,7 @@ interface FullRow {
   address: string | null;
   zone: string | null;
   date: string | null;
+  filed: string | null;
   summary: string | null;
   outcome: string;
   outcome_text: string | null;
@@ -58,7 +60,7 @@ export class CasesService {
     try {
       return await this.prisma.$queryRawUnsafe<T[]>(sql, ...args);
     } catch (err) {
-      if (/relation "kb\.|schema "kb"/.test((err as Error).message)) {
+      if (/relation "kb\.|schema "kb"|column .* does not exist/.test((err as Error).message)) {
         throw new ServiceUnavailableException('The case base is not loaded yet');
       }
       throw err;
@@ -68,23 +70,24 @@ export class CasesService {
   async sources() {
     const rows = await this.read<Record<string, unknown>>(
       `SELECT s.key, s.title, s.license, s.license_url AS "licenseUrl", s.url, s.retrieved::text, s.records, s.note,
+              (SELECT count(*)::int FROM kb.decision d WHERE d.source = s.key AND d.outcome <> 'unknown') AS "withOutcome",
               (SELECT count(DISTINCT v.decision_id)::int FROM kb.variance v JOIN kb.decision d ON d.id = v.decision_id WHERE d.source = s.key) AS "withNumbers"
        FROM kb.source s ORDER BY s.records DESC`,
     );
-    return { sources: rows, cases: rows.reduce((n, r) => n + Number(r.records), 0) };
+    return { sources: rows, cases: rows.reduce((n, r) => n + Number(r.withOutcome), 0) };
   }
 
   async forPermit(tenantId: string, id: string) {
     const app = await this.prisma.permitApplication.findFirst({ where: { id, tenantId } });
     if (!app) throw new NotFoundException('Application not found');
     const { city, zone, variances } = failedStandards(app.check);
-    return this.similar({ city, zone, building: 'house', work: app.proposal, variances });
+    return this.similar({ city, zone, building: 'house', work: app.proposal, address: app.address, variances });
   }
 
   async similar(dto: SimilarDto) {
     const houses = dto.building !== 'other';
     const [base] = await this.read<{ cases: number; numbers: number; as_of: string }>(
-      `SELECT (SELECT count(*)::int FROM kb.decision) AS cases,
+      `SELECT (SELECT count(*)::int FROM kb.decision WHERE outcome <> 'unknown') AS cases,
               (SELECT count(DISTINCT decision_id)::int FROM kb.variance) AS numbers,
               (SELECT max(retrieved)::text FROM kb.source) AS as_of`,
     );
@@ -92,16 +95,18 @@ export class CasesService {
       const rule = v.rule ?? (MAX_KINDS.includes(v.kind) ? 'max' : 'min');
       return { ...v, rule, departure: departurePct(v.required, v.proposed, rule) ?? 0 };
     });
-    const [variances, work, law, notes] = await Promise.all([
+    const [variances, work, law, notes, sameAddress] = await Promise.all([
       Promise.all(asked.map((v) => this.oneVariance(v, dto, houses))),
       this.workStats(dto.work, houses),
       this.law(asked.map((v) => v.kind), dto.city, dto.zone),
       this.notes(asked),
+      this.sameAddress(dto.city, dto.address),
     ]);
     return {
       asOf: base.as_of,
       base: { cases: base.cases, withNumbers: base.numbers },
       variances,
+      sameAddress,
       work,
       law,
       notes,
@@ -120,7 +125,7 @@ export class CasesService {
     if (v.departure <= 0) return { ...head, ...empty, note: 'This number meets the standard: no variance is needed for it.' };
 
     const rows = await this.read<CandidateRow>(
-      `SELECT DISTINCT ON (d.id) d.id, d.city, d.body, d.zone, d.building, d.houses, d.date::text, d.outcome, d.pick,
+      `SELECT DISTINCT ON (d.id) d.id, d.city, d.body, d.zone, d.building, d.houses, coalesce(d.date, d.filed)::text AS date, d.outcome, d.pick,
               v.required, v.proposed, v.unit, v.departure, d.variance_count,
               d.reasons IS NOT NULL AS has_reasons, cardinality(d.conditions) > 0 AS has_conditions
        FROM kb.variance v JOIN kb.decision d ON d.id = v.decision_id
@@ -158,6 +163,7 @@ export class CasesService {
         address: f.address,
         zone: f.zone,
         date: f.date,
+        filed: f.filed,
         summary: f.summary,
         required: r.required,
         proposed: r.proposed,
@@ -199,11 +205,36 @@ export class CasesService {
   private async full(ids: string[]): Promise<Map<string, FullRow>> {
     if (!ids.length) return new Map();
     const rows = await this.read<FullRow>(
-      `SELECT id, city, body, file_no, address, zone, date::text, summary, outcome, outcome_text, conditions, tests, reasons, url, url_kind
+      `SELECT id, city, body, file_no, address, zone, date::text, filed::text, summary, outcome, outcome_text, conditions, tests, reasons, url, url_kind
        FROM kb.decision WHERE id = ANY($1::text[])`,
       [...new Set(ids)],
     );
     return new Map(rows.map((r) => [r.id, r]));
+  }
+
+  /** Earlier files at the same address. An outcome of null means the source lists the file without its result. */
+  private async sameAddress(city?: string, address?: string) {
+    const key = addressKey(address);
+    if (!city || !key) return [];
+    const rows = await this.read<FullRow>(
+      `SELECT id, file_no, address, date::text, filed::text, summary, outcome, outcome_text, reasons, url, url_kind, body FROM kb.decision
+       WHERE address_key = $1 AND lower(city) = lower($2) ORDER BY coalesce(date, filed) DESC NULLS LAST LIMIT 8`,
+      key,
+      city,
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      body: r.body,
+      fileNo: r.file_no,
+      address: r.address,
+      date: r.date,
+      filed: r.filed,
+      summary: r.summary,
+      outcome: r.outcome === 'unknown' ? null : r.outcome,
+      reasons: r.reasons,
+      url: r.url,
+      urlKind: r.url_kind,
+    }));
   }
 
   /** How files with the same kind of work ended, whatever numbers they asked for. */

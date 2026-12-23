@@ -10,6 +10,7 @@ export interface CandidateRow {
   zone: string | null;
   building: string | null;
   houses: boolean;
+  /** Decision date, or the filing date when the source gives no other. */
   date: string | null;
   outcome: Outcome;
   pick: string;
@@ -162,4 +163,17 @@ export function countThemes(themes: Theme[], items: { texts: string[]; url: stri
     })
     .filter((t) => t.count > 0)
     .sort((a, b) => b.count - a.count);
+}
+
+const STREET: Record<string, string> = {
+  avenue: 'ave', av: 'ave', boulevard: 'blvd', circle: 'cir', crcl: 'cir', court: 'crt', ct: 'crt', crescent: 'cres', cr: 'cres', drive: 'dr',
+  gardens: 'gdns', gate: 'gt', grove: 'grv', heights: 'hts', highway: 'hwy', lane: 'ln', parkway: 'pkwy', place: 'pl', road: 'rd', square: 'sq',
+  street: 'st', terrace: 'ter', terr: 'ter', trail: 'trl', north: 'n', south: 's', east: 'e', west: 'w',
+};
+
+/** "57 Randolph Road, Vaughan" and "57 RANDOLPH RD" are the same place. Null when there is no house number to rely on. */
+export function addressKey(address: string | null | undefined): string | null {
+  const words = (address ?? '').split(',')[0].toLowerCase().replace(/[^a-z0-9 '-]/g, ' ').trim().split(/\s+/);
+  if (words.length < 2 || !/^\d+[a-z]?$/.test(words[0])) return null;
+  return words.map((w, i) => (i > 1 ? (STREET[w] ?? w) : w)).join(' ');
 }
