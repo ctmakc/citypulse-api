@@ -40,13 +40,19 @@ describe('numbers on a drawing', () => {
     expect(Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x.value]))).toEqual({ rearYardM: 4.8, sideYardM: 1.25, heightM: 8.6, lotCoveragePct: 43.9, parkingSpaces: 2 });
     expect(v.rearYardM?.unsure).toBeUndefined();
     const wrong = labels.map((l) => (l.is === 'heightM' ? { ...l, is: 'rearYardM' } : l));
-    expect(valuesFrom(wrong, numbers, false)).not.toHaveProperty('heightM');
+    expect(valuesFrom(wrong, numbers, false).heightM).toMatchObject({ value: 8.6, unsure: true });
     expect(valuesFrom(wrong, numbers, false).rearYardM?.value).toBe(4.8);
   });
 
   it('marks everything from a picture and everything after a skipped number', () => {
     expect(Object.values(valuesFrom(labels, numbers, true)).every((x) => x.unsure)).toBe(true);
     expect(Object.values(valuesFrom(labels.slice(1), numbers, false)).every((x) => x.unsure)).toBe(true);
+  });
+
+  it('keeps a plainly labelled number the model called something else, for a person to confirm', () => {
+    const v = valuesFrom(labels.map((l) => (l.is === 'rearYardM' ? { ...l, is: 'other' } : l)), numbers, false);
+    expect(v.rearYardM).toMatchObject({ value: 4.8, unsure: true });
+    expect(v.heightM?.unsure).toBeUndefined();
   });
 
   it('without the model reads plain labels for a person to confirm', () => {

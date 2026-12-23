@@ -1,18 +1,18 @@
 # CityPulse API
 
-Server for [CityPulse](https://citypulse-innova.vercel.app): NestJS, Prisma, PostgreSQL, Redis.
-Live health check: https://citypulse-api.finmozg.com/api/v1/health
+Server for [CityPulse](https://citypulse.mmix.biz): NestJS, Prisma, PostgreSQL, Redis.
+Live health check: https://citypulse.mmix.biz/api/v1/health
 
 ## What it does
 
-- **Permits** (`src/permits`): a public application, a completeness and zoning check with by-law clauses, a staff queue, a decision made by a person, and a status page by reference number.
+- **Permits** (`src/permits`): a public application, a completeness and zoning check with by-law clauses, a staff queue, a decision made by a person, and a status page by reference number. A minor variance and building permits for houses, with files, letters, a decision PDF, questions to departments and inspections.
 - **Resident reports** (`src/reports311`, `src/work-orders`): report, routing to a department, a work order, and a resolution note the resident can read.
 - **Demo cities** (`src/demo`): every visitor gets a private tenant with sample data. It is deleted after 24 hours.
 - Assets, alerts, capital projects, PDF and Excel exports, audit log.
 
 ## How the permit check works
 
-1. `permit-rules.ts` holds the City of Vaughan rules (By-law 001-2021, R3 zone) with clauses and links.
+1. `zones.ts` holds the limits of the 20 residential zones of City of Vaughan By-law 001-2021: numbers, clauses and pages, with explanations in our own words. The text of the by-law is not stored. `permit-rules.ts` turns them into rules for one lot, `building.ts` holds the documents of building permits and `inspections.ts` the stages of inspections.
 2. `findNumbers` finds every length, percentage and parking count in the text, in digits or words, and converts feet, inches and centimetres. Ranges and "20 x 30 ft" sizes are left out.
 3. A language model says what each found number describes. `assignNumbers` ignores anything that is not in the list, so the model cannot supply a number. The height of a shed, garage or fence is never taken for the house.
 4. `runCheck` compares the numbers with the by-law. This step is plain code.
@@ -43,4 +43,4 @@ npm test
 
 ## Limits
 
-One rule set is loaded (Vaughan, R3, minor variance). Uploaded drawings are not read: the applicant types the numbers and ticks the documents. No email is sent.
+One city is loaded (Vaughan, residential zones). The zone is chosen by the applicant or a clerk, not found from the address; site-specific exceptions go to a person. Titles and labelled numbers are read from PDF files and pictures, drawings are not measured. No email is sent and no fees are taken.

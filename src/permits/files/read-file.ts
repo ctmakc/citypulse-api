@@ -71,8 +71,10 @@ export function valuesFrom(raw: unknown, numbers: Candidate[], picture: boolean)
   const skipped = skippedNumbers(labels, numbers);
   const values = assignNumbers(checked, numbers);
   // A misread digit in a picture looks like any other digit: a person confirms every one.
-  if (!picture && !skipped.length) return values;
-  return Object.fromEntries(Object.entries(values).map(([k, v]) => [k, { ...v, unsure: true }]));
+  const sure = !picture && !skipped.length;
+  const said = sure ? values : Object.fromEntries(Object.entries(values).map(([k, v]) => [k, { ...v, unsure: true }]));
+  // A plainly labelled number the model left out is kept for a person to confirm.
+  return { ...valuesByWords(numbers), ...said };
 }
 
 /** Without the model: only lines that name one standard and nothing else. All of them go to a person. */
