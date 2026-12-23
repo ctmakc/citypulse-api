@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { BadRequestException, ConflictException, HttpException, Injectable, Logger, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Prisma, type PermitFile } from '@prisma/client';
@@ -6,12 +7,13 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { assertOpenTenant } from '../../tenants/open-tenant';
 import type { CheckedFile } from '../permit-check';
 import type { PermitKind } from '../building';
+import type { Candidate } from '../read-numbers';
 import { documentName as nameOf, titlesOf, zoningApplies } from '../permit-rules';
 import { cleanName, kindOf } from './file-kind';
 import { readPdf } from './pdf';
 import {
-  PICTURE_PROMPT, filePrompt, fileTask, numbersIn, sheetsIn, titleIn, valuesByWords, valuesFrom,
-  type FileReading,
+  PICTURE_PROMPT, filePrompt, fileTask, labelsOf, numbersIn, sheetsIn, titleIn, valuesByWords, valuesFrom,
+  type FileReading, type Labels, type Titled,
 } from './read-file';
 
 const MB = 1024 * 1024;
@@ -21,6 +23,7 @@ const MAX_ALL_BYTES = 1500 * MB;
 const MAX_MODEL_READINGS_PER_TENANT = 25;
 /** A picture has to fit into one request to the model. */
 const MAX_PICTURE_BYTES = 2.9 * MB;
+const MAX_REMEMBERED = 300;
 
 /** Everything but the bytes. */
 export const FILE_FIELDS = {
@@ -53,6 +56,8 @@ export const publicFile = (f: FileRow) => ({
 export class PermitFilesService {
   private readonly logger = new Logger(PermitFilesService.name);
   private readonly running = new Map<string, Promise<void>>();
+  /** Labels of sheets already read, by a hash of the question. The same example sheets come with every demo city. */
+  private readonly remembered = new Map<string, { labels: Labels; model: string; provider: string }>();
 
   constructor(
     private prisma: PrismaService,
@@ -175,6 +180,19 @@ export class PermitFilesService {
     for (const { id } of cut) await this.read(id);
   }
 
+  private async label(prompt: string, task: string, numbers: Candidate[], docs: Titled[]) {
+    const key = createHash('sha256').update(`${prompt}\n${task}`).digest('hex');
+    const known = this.remembered.get(key);
+    if (known) return { json: { ...known.labels } as Record<string, unknown>, model: known.model, provider: known.provider };
+    const reply = await this.ai.completeJson(prompt, task);
+    const labels = labelsOf(reply.json, numbers, docs);
+    if (labels) {
+      if (this.remembered.size >= MAX_REMEMBERED) this.remembered.delete(this.remembered.keys().next().value as string);
+      this.remembered.set(key, { labels, model: reply.model, provider: reply.provider });
+    }
+    return reply;
+  }
+
   async read(id: string): Promise<void> {
     const file = await this.prisma.permitFile.findUnique({ where: { id }, select: { tenantId: true, kind: true, name: true, mime: true, data: true } });
     if (!file) return;
@@ -211,7 +229,7 @@ export class PermitFilesService {
       if (!reading.docId || numbers.length) {
         try {
           if (!allowed) throw new Error('reading limit of the city');
-          const reply = await this.ai.completeJson(filePrompt(docs), fileTask(file.name, flat, numbers));
+          const reply = await this.label(filePrompt(docs), fileTask(file.name, flat, numbers), numbers, docs);
           reading.model ??= `${reply.model} (${reply.provider})`;
           reading.values = valuesFrom(reply.json.numbers, numbers, reading.source === 'picture');
           const said = reply.json.document;

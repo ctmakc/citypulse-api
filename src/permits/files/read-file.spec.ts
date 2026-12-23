@@ -2,7 +2,7 @@ import { DOCUMENT_RULES } from '../permit-rules';
 import { cleanName, kindOf } from './file-kind';
 import { linesOf, toPng } from './pdf.worker';
 import { doubtOf } from './permit-files.service';
-import { numbersIn, titleIn, valuesByWords, valuesFrom } from './read-file';
+import { labelsOf, numbersIn, titleIn, valuesByWords, valuesFrom } from './read-file';
 
 const PLAN = ['SITE PLAN', '27 Example Crescent', 'REAR YARD 4.80 m', 'SIDE YARD 1.25 m', 'SIDE YARD 1.40 m', 'HEIGHT 8.60 m', 'EXISTING REAR YARD 8.00 m', 'LOT COVERAGE 43.9 %', 'PARKING: 2 SPACES', 'SCALE 1:200', 'LOT DEPTH 32.0 m'].join('\n');
 
@@ -53,6 +53,17 @@ describe('numbers on a drawing', () => {
     const v = valuesFrom(labels.map((l) => (l.is === 'rearYardM' ? { ...l, is: 'other' } : l)), numbers, false);
     expect(v.rearYardM).toMatchObject({ value: 4.8, unsure: true });
     expect(v.heightM?.unsure).toBeUndefined();
+  });
+
+  it('remembers labels only, and only from a complete reply', () => {
+    const all = numbers.map((_, i) => labels.find((l) => l.n === i + 1) ?? { n: i + 1, is: 'other' });
+    const kept = labelsOf({ document: 'D-08', numbers: all, summary: '27 Example Crescent' }, numbers, DOCUMENT_RULES);
+    expect(kept?.document).toBe('D-08');
+    expect(JSON.stringify(kept)).not.toContain('Example');
+    expect(valuesFrom(kept?.numbers, numbers, false)).toEqual(valuesFrom(all, numbers, false));
+    expect(labelsOf({ document: 'D-08', numbers: all.slice(1) }, numbers, DOCUMENT_RULES)).toBeNull();
+    expect(labelsOf({ document: 'D-08', numbers: all.map((l) => ({ ...l, is: 'other' })) }, numbers, DOCUMENT_RULES)).toBeNull();
+    expect(labelsOf({ document: null, numbers: [] }, [], DOCUMENT_RULES)).toBeNull();
   });
 
   it('without the model reads plain labels for a person to confirm', () => {

@@ -77,6 +77,22 @@ export function valuesFrom(raw: unknown, numbers: Candidate[], picture: boolean)
   return { ...valuesByWords(numbers), ...said };
 }
 
+export interface Labels { document: string | null; numbers: { n: number; is: string }[] }
+
+/**
+ * What is worth remembering from a reply: the document id and one label per number, never a word of the file.
+ * A reply that left a number out or missed a plain label is not remembered: the next reader of the same sheet asks again.
+ */
+export function labelsOf(json: Record<string, unknown>, numbers: Candidate[], docs: Titled[]): Labels | null {
+  const list = byPosition(json.numbers, numbers) as ({ n?: unknown; is?: unknown } | null)[];
+  if (skippedNumbers(list, numbers).length) return null;
+  if (Object.values(valuesFrom(json.numbers, numbers, false)).some((v) => v.unsure)) return null;
+  const document = docs.find((d) => d.id === json.document)?.id ?? null;
+  if (!numbers.length && !document) return null;
+  const known = list.flatMap((l) => (l && Number(l.n) >= 1 && Number(l.n) <= numbers.length ? [{ n: Number(l.n), is: String(l.is) }] : []));
+  return { document, numbers: known.map((l) => ({ n: l.n, is: l.is in WORDS ? l.is : 'other' })) };
+}
+
 /** Without the model: only lines that name one standard and nothing else. All of them go to a person. */
 export function valuesByWords(numbers: Candidate[]): ExtractedValues {
   const labels = numbers.flatMap((c, i) => {
