@@ -27,7 +27,11 @@ const STANDARDS_MIN = 10;
 const STANDARDS_SHOWN = 5;
 // `varies`: no single number covers half of the files. Leave-one-out over the base: such a top number is right in 22-47% of files, above half in 52-76%.
 /** The four tests, the power to set conditions, who may appeal and by when. */
-const ALWAYS_LAW = ['planning-act:45(1)', 'planning-act:45(9)', 'planning-act:45(12)'];
+const ALWAYS_LAW = [
+  'planning-act:45(1)', 'planning-act:45(9)', 'planning-act:45(12)',
+  // Divisional Court: how the four tests are to be applied. Our summary and a link, no names of the parties.
+  'court:2005-canlii-24263', 'court:2026-onsc-805', 'court:2025-onsc-4334', 'court:2009-canlii-27819',
+];
 
 interface FullRow {
   id: string;
