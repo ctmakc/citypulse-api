@@ -33,6 +33,7 @@ import { DemoModule } from './demo/demo.module';
 import { PermitsModule } from './permits/permits.module';
 import { CasesModule } from './cases/cases.module';
 import { BylawModule } from './bylaw/bylaw.module';
+import { ParkingModule } from './parking/parking.module';
 import { clientIp, type ClientRequest } from './common/client-ip';
 import { NotificationsModule } from './notifications/notifications.module';
 
@@ -90,6 +91,7 @@ export class HealthAwareThrottlerGuard extends ThrottlerGuard {
     PermitsModule,
     CasesModule,
     BylawModule,
+    ParkingModule,
     DemoModule,
     ContactModule,
     AuditModule,
