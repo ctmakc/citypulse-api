@@ -94,6 +94,16 @@ try {
   assert.equal(view.files.find((f) => f.id === plan.id).replaced, true);
   assert.ok(!JSON.stringify(view).includes('test applicant'));
   ok('the answer brings the missing form, the new plan becomes version 2 and the old one stays');
+
+  assert.equal((await call('GET', `/permits/track/${ref}/decision.pdf`)).status, 404);
+  assert.equal((await call('POST', `/permits/${mine.id}/decision`, { ...A, body: { decision: 'APPROVED', note: 'test: the rear yard of 4.8 m is granted' } })).status, 200);
+  const letters = (await track()).json.events.flatMap((e) => (e.letter ? [e.letter] : []));
+  assert.deepEqual(letters.map((l) => l.subject.replace(ref, 'N')), ['We received your application N', 'We need more information for N', 'We received your answer for N', 'Your application N is approved']);
+  assert.match(letters[1].body, /send the tree form and a new plan/); assert.match(letters[2].body, /tree\.pdf, site-plan-2\.pdf/); assert.match(letters[3].body, /4\.8 m is granted/);
+  assert.ok(!JSON.stringify(letters).includes('test applicant'));
+  const pdf = await call('GET', `/permits/track/${ref}/decision.pdf`);
+  assert.equal(pdf.status, 200); assert.equal(pdf.headers.get('content-type'), 'application/pdf'); assert.equal(pdf.buf.subarray(0, 5).toString(), '%PDF-');
+  ok('four letters, word for word, and the decision as a PDF');
 } finally {
   assert.equal((await call('DELETE', '/demo/session', A)).status, 204);
   assert.equal((await call('DELETE', '/demo/session', B)).status, 204);

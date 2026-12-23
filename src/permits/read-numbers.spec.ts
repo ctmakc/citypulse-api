@@ -1,5 +1,5 @@
 import { runCheck } from './permit-check';
-import { assignNumbers, findNumbers, readingTask } from './read-numbers';
+import { assignNumbers, byPosition, findNumbers, readingTask, skippedNumbers } from './read-numbers';
 
 const values = (text: string) => findNumbers(text).map((c) => `${c.kind} ${c.value}`);
 /** Labels the numbers in the order they appear, like the model does. */
@@ -90,5 +90,23 @@ describe('what the numbers describe', () => {
 
   it('gives the model the numbers it has to label', () => {
     expect(readingTask('It leaves 19 ft behind.', findNumbers('It leaves 19 ft behind.'))).toContain('1. "It leaves 19 ft behind" (5.79 m)');
+  });
+});
+
+describe('byPosition', () => {
+  const numbers = findNumbers('The addition is 3.2 m deep. The rear yard is 4.8 m. The house is 8.6 m high.');
+  it('turns the number itself into its place in the list', () => {
+    expect(byPosition([{ n: 3.2, is: 'other' }, { n: 4.8, is: 'rearYardM' }, { n: 8.6, is: 'heightM' }], numbers)).toEqual([
+      { n: 1, is: 'other' }, { n: 2, is: 'rearYardM' }, { n: 3, is: 'heightM' },
+    ]);
+  });
+  it('leaves places alone and does not guess', () => {
+    const good = [{ n: 1, is: 'other' }];
+    expect(byPosition(good, numbers)).toBe(good);
+    const odd = [{ n: 7.7, is: 'rearYardM' }];
+    expect(byPosition(odd, numbers)).toBe(odd);
+    expect(byPosition('x', numbers)).toEqual([]);
+    const twins = findNumbers('The rear yard is 4.8 m. The side yard is 4.8 m.');
+    expect(skippedNumbers(byPosition([{ n: 4.8, is: 'rearYardM' }], twins), twins)).toEqual([1, 2]);
   });
 });

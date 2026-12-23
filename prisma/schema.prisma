@@ -419,6 +419,8 @@ model PermitEvent {
   type          String
   actor         String
   note          String?
+  /// The letter to the applicant this event produced: { subject, body, attachment? }.
+  letter        Json?
   createdAt     DateTime @default(now())
 
   @@index([applicationId, createdAt])
