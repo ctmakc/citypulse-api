@@ -35,3 +35,24 @@ export class StandardsDto {
   @trim() @IsString() @MinLength(2) @MaxLength(60) city: string;
   @IsOptional() @IsIn(['house', 'other']) building?: 'house' | 'other';
 }
+
+export class RequestedNumberDto {
+  @IsIn(KIND_KEYS) kind: Kind;
+  @IsNumber() @Min(0) @Max(100000) proposed: number;
+  @IsOptional() @IsIn(['min', 'max']) rule?: 'min' | 'max';
+  @IsOptional() @IsIn(UNITS) unit?: string;
+  /** The request in the applicant's words: tells the width of a parking space from its distance to the street. */
+  @IsOptional() @trim() @IsString() @MaxLength(1000) text?: string;
+}
+
+export class FindStandardDto {
+  @trim() @IsString() @MinLength(2) @MaxLength(60) city: string;
+  @IsOptional() @trim() @IsString() @MaxLength(200) address?: string;
+  @IsOptional() @IsIn(['house', 'other']) building?: 'house' | 'other';
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => RequestedNumberDto)
+  requests: RequestedNumberDto[];
+}

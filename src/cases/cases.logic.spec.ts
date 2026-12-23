@@ -1,5 +1,5 @@
 import { CONDITION_THEMES, REFUSAL_THEMES, workType } from './case-kinds';
-import { addressKey, bySize, countable, countThemes, departurePct, score, toStats, wilson, windowRows, type CandidateRow, type Outcome } from './cases.logic';
+import { addressKey, bySize, countable, countThemes, departurePct, findStandard, score, toStats, wilson, windowRows, type CandidateRow, type Outcome } from './cases.logic';
 import { runCheck } from '../permits/permit-check';
 import { failedStandards } from './from-check';
 import { usable } from './load-cases';
@@ -156,5 +156,35 @@ describe('address', () => {
     expect(addressKey('57 RANDOLPH RD')).toBe('57 randolph rd');
     expect(addressKey('12 Avenue Road')).toBe('12 avenue rd');
     expect(addressKey('Block 2, Plan 58M-288')).toBeNull();
+  });
+});
+
+describe('findStandard', () => {
+  const row = (id: number, required: number, proposed: number, over = {}) => ({ id: `d${id}`, address: `${id} Oak Street`, required, proposed, text: null as string | null, ...over });
+  const many = (n: number, required: number, proposed: number, over = {}) => Array.from({ length: n }, (_, i) => row(i + 1 + required * 1000, required, proposed, over));
+
+  it('does not name a number the request already meets', () => {
+    // Brampton A18-059: 1.2 m is the usual side yard, but 2.41 m needs a variance, so the standard there is another one.
+    expect(findStandard({ kind: 'side_yard', rule: 'min', proposed: 2.41 }, many(50, 1.2, 0.9))).toBeNull();
+    expect(findStandard({ kind: 'height', rule: 'max', proposed: 9.05 }, many(50, 10.6, 11.5))).toBeNull();
+  });
+
+  it('keeps the width of a parking space apart from its distance to the street', () => {
+    const rows = many(30, 6, 2.8, { text: 'parking space 2.8 m from the street line' });
+    expect(findStandard({ kind: 'parking', rule: 'min', proposed: 2.78, text: 'a parking space to have a width of 2.78m' }, rows)).toBeNull();
+    expect(findStandard({ kind: 'parking', rule: 'min', proposed: 2.7, text: 'parking 2.7m from the street line' }, rows)?.value).toBe(6);
+  });
+
+  it('needs nearly all close files to agree', () => {
+    expect(findStandard({ kind: 'rear_yard', rule: 'min', proposed: 6 }, [...many(19, 7.5, 6), ...many(1, 7, 6)])).toMatchObject({ value: 7.5, share: 95 });
+    expect(findStandard({ kind: 'rear_yard', rule: 'min', proposed: 6 }, [...many(18, 7.5, 6), ...many(2, 7, 6)])).toBeNull();
+    expect(findStandard({ kind: 'rear_yard', rule: 'min', proposed: 6 }, many(9, 7.5, 6))).toBeNull();
+  });
+
+  it('trusts the street only when every file on it agrees', () => {
+    const asked = { kind: 'side_yard' as const, rule: 'min', proposed: 1, address: '99 Oak St, Kitchener' };
+    expect(findStandard(asked, [row(1, 1.8, 0.3), row(2, 1.8, 0.4)])).toMatchObject({ value: 1.8, basis: 'street', files: 2 });
+    expect(findStandard(asked, [row(1, 1.8, 0.3), row(2, 1.2, 0.4)])).toBeNull();
+    expect(findStandard({ ...asked, address: '99 Elm St' }, [row(1, 1.8, 0.3), row(2, 1.8, 0.4)])).toBeNull();
   });
 });

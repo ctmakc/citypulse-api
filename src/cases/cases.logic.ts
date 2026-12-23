@@ -1,4 +1,4 @@
-import type { Theme } from './case-kinds';
+import { PARTS, type Kind, type Theme } from './case-kinds';
 
 export type Outcome = 'approved' | 'approved_conditions' | 'refused';
 
@@ -176,4 +176,58 @@ export function addressKey(address: string | null | undefined): string | null {
   const words = (address ?? '').split(',')[0].toLowerCase().replace(/[^a-z0-9 '-]/g, ' ').trim().split(/\s+/);
   if (words.length < 2 || !/^\d+[a-z]?$/.test(words[0])) return null;
   return words.map((w, i) => (i > 1 ? (STREET[w] ?? w) : w)).join(' ');
+}
+
+/** One standard named in an earlier file, next to what that file asked for. */
+export interface StandardRow {
+  id: string;
+  address: string | null;
+  required: number;
+  proposed: number;
+  text: string | null;
+}
+
+export interface FoundStandard {
+  value: number;
+  /** street: every earlier file on the street names it. similar: nearly every file that asked for a close number names it. */
+  basis: 'street' | 'similar';
+  files: number;
+  agree: number;
+  share: number;
+}
+
+/** Share of files that must name the same number before it is given as the standard. */
+export const SURE = 95;
+const STREET_FILES = 2;
+const SIMILAR_FILES = 10;
+
+const partOf = (kind: Kind, text: string | null | undefined) => PARTS[kind]?.find(([, re]) => re.test(text ?? ''))?.[0] ?? '';
+export const streetKey = (address: string | null | undefined) => addressKey(address)?.replace(/^\S+ /, '') ?? null;
+
+/**
+ * The standard behind a request, told from earlier files of the same city, or null when they do not settle it.
+ * A number the request already meets is never given: a variance would not be needed.
+ * Checked by leaving each file out of the base in turn: scripts and figures are in the case base notes.
+ */
+export function findStandard(asked: { kind: Kind; rule: string; proposed: number; text?: string; address?: string }, rows: StandardRow[]): FoundStandard | null {
+  const part = partOf(asked.kind, asked.text);
+  const broken = rows.filter((r) => (asked.rule === 'max' ? asked.proposed > r.required : asked.proposed < r.required) && partOf(asked.kind, r.text) === part);
+  const street = streetKey(asked.address);
+  const near = asked.proposed * 0.2 + 0.05;
+  const pools = [
+    { basis: 'street' as const, min: STREET_FILES, sure: 100, rows: street ? broken.filter((r) => streetKey(r.address) === street) : [] },
+    { basis: 'similar' as const, min: SIMILAR_FILES, sure: SURE, rows: broken.filter((r) => Math.abs(r.proposed - asked.proposed) <= near) },
+  ];
+  for (const pool of pools) {
+    const seen = new Map<number, Set<string>>();
+    for (const r of pool.rows) {
+      const value = Math.round(r.required * 100) / 100;
+      seen.set(value, (seen.get(value) ?? new Set()).add(r.id));
+    }
+    const files = [...seen.values()].reduce((n, ids) => n + ids.size, 0);
+    if (files < pool.min) continue;
+    const [value, ids] = [...seen].sort((a, b) => b[1].size - a[1].size)[0];
+    if (ids.size * 100 >= pool.sure * files) return { value, basis: pool.basis, files, agree: ids.size, share: Math.floor((ids.size / files) * 100) };
+  }
+  return null;
 }

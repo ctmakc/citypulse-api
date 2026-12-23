@@ -7,16 +7,19 @@ import {
   countable,
   countThemes,
   departurePct,
+  findStandard,
   score,
+  SURE,
   toStats,
   whyClose,
   windowRows,
   type Asked,
   type CandidateRow,
+  type StandardRow,
 } from './cases.logic';
 import { failedStandards } from './from-check';
 import { lawNotes, NOTE_CLAUSES, type AskedNumber, type LawClause } from './notes';
-import type { AskedVarianceDto, SimilarDto, StandardsDto } from './dto/similar.dto';
+import type { AskedVarianceDto, FindStandardDto, SimilarDto, StandardsDto } from './dto/similar.dto';
 
 const CLOSE = 6;
 const REFUSED = 4;
@@ -25,7 +28,7 @@ const NEIGHBOURS = 60;
 /** Standards seen fewer times than this are left out: a handful of files says little about a city. */
 const STANDARDS_MIN = 10;
 const STANDARDS_SHOWN = 5;
-// `varies`: no single number covers half of the files. Leave-one-out over the base: such a top number is right in 22-47% of files, above half in 52-76%.
+// `varies`: fewer than SURE % of the files name the top number, so the list is a hint and not an answer.
 /** The four tests, the power to set conditions, who may appeal and by when. */
 const ALWAYS_LAW = [
   'planning-act:45(1)', 'planning-act:45(9)', 'planning-act:45(12)',
@@ -121,7 +124,7 @@ export class CasesService {
     const groups = new Map<string, { kind: Kind; label: string; rule: string; unit: string; files: number; varies: boolean; seen: { value: number; files: number; share: number }[] }>();
     for (const r of rows) {
       const key = `${r.kind} ${r.rule} ${r.unit}`;
-      const g = groups.get(key) ?? { kind: r.kind, label: KINDS[r.kind], rule: r.rule, unit: r.unit, files: r.total, varies: r.files * 2 < r.total, seen: [] };
+      const g = groups.get(key) ?? { kind: r.kind, label: KINDS[r.kind], rule: r.rule, unit: r.unit, files: r.total, varies: r.files * 100 < SURE * r.total, seen: [] };
       if (g.seen.length < STANDARDS_SHOWN) g.seen.push({ value: r.required, files: r.files, share: Math.round((r.files / r.total) * 100) });
       groups.set(key, g);
     }
@@ -130,6 +133,36 @@ export class CasesService {
       standards: [...groups.values()].filter((g) => g.files >= STANDARDS_MIN).sort((a, b) => b.files - a.files),
       note: 'Taken from earlier decisions, not from the by-law. The standard depends on the zone: confirm it in the by-law.',
     };
+  }
+
+  /** The standard behind each requested number. When earlier files do not settle it, the answer says so and names no number. */
+  async findStandards(dto: FindStandardDto) {
+    await this.dropOldShared();
+    const standards = await Promise.all(
+      dto.requests.map(async (r) => {
+        const rule = r.rule ?? (MAX_KINDS.includes(r.kind) ? 'max' : 'min');
+        const unit = r.unit ?? unitOf(r.kind);
+        const rows = await this.readShared<StandardRow>(
+          `SELECT d.id, d.address, v.required::float8 AS required, v.proposed::float8 AS proposed, v.text
+           FROM kb.variance v JOIN kb.decision d ON d.id = v.decision_id
+           WHERE lower(d.city) = $1 AND d.houses = $2 AND v.kind = $3 AND v.rule = $4 AND v.unit = $5
+           ORDER BY d.id, v.required`,
+          dto.city.toLowerCase(),
+          dto.building !== 'other',
+          r.kind,
+          rule,
+          unit,
+        );
+        const found = r.kind === 'other' ? null : findStandard({ kind: r.kind, rule, proposed: r.proposed, text: r.text, address: dto.address }, rows);
+        const message = !found
+          ? 'Standard not found in earlier decisions. Open the zoning by-law for this zone.'
+          : found.basis === 'street'
+            ? `All ${found.files} earlier files on this street name ${found.value} ${unit}. Confirm it in the by-law.`
+            : `${found.agree} of ${found.files} earlier files with a close request name ${found.value} ${unit}. Confirm it in the by-law.`;
+        return { kind: r.kind, label: KINDS[r.kind], rule, unit, proposed: r.proposed, found: !!found, standard: found?.value ?? null, basis: found && { type: found.basis, files: found.files, agree: found.agree, share: found.share }, message };
+      }),
+    );
+    return { city: dto.city, standards };
   }
 
   async forPermit(tenantId: string, id: string) {

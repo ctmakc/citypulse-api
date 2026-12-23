@@ -4,7 +4,7 @@ import { Throttle } from '@nestjs/throttler';
 import type { JwtPayload } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CasesService } from './cases.service';
-import { SimilarDto, StandardsDto } from './dto/similar.dto';
+import { FindStandardDto, SimilarDto, StandardsDto } from './dto/similar.dto';
 
 @ApiTags('cases')
 @Controller('cases')
@@ -21,6 +21,14 @@ export class CasesController {
   @ApiOperation({ summary: 'Standards named in earlier files of a city, with the number of files (public)' })
   standards(@Query() dto: StandardsDto) {
     return this.service.standards(dto);
+  }
+
+  @Post('standards/find')
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  @ApiOperation({ summary: 'The standard behind each requested number, or "not found" when earlier files do not settle it (public)' })
+  findStandards(@Body() dto: FindStandardDto) {
+    return this.service.findStandards(dto);
   }
 
   @Post('similar')
