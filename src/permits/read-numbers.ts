@@ -1,4 +1,4 @@
-import { ZONING_RULES, type Measurement } from './permit-rules';
+import { READ_MEASUREMENTS, type Measurement, type ReadMeasurement } from './permit-rules';
 
 export interface Extracted {
   /** In the by-law's own unit: metres, percent or spaces. */
@@ -112,11 +112,11 @@ export function findNumbers(description: string, most = 40): Candidate[] {
   return found.sort((a, b) => a.at - b.at).slice(0, most).map(({ at: _at, ...c }) => c);
 }
 
-const KIND: Record<Measurement, Kind> = {
+const KIND: Record<ReadMeasurement, Kind> = {
   rearYardM: 'length', sideYardM: 'length', heightM: 'length',
   lotCoveragePct: 'share', frontLandscapePct: 'share', parkingSpaces: 'count',
 };
-const RANGE: Record<Measurement, [number, number]> = {
+const RANGE: Record<ReadMeasurement, [number, number]> = {
   rearYardM: [0, 500], sideYardM: [0, 200], lotCoveragePct: [0, 100],
   heightM: [0, 100], parkingSpaces: [0, 50], frontLandscapePct: [0, 100],
 };
@@ -132,7 +132,7 @@ const HOUSE = /\b(?:house|home|dwelling|building|roof|storeys?|stories|story)\b/
 export function assignNumbers(raw: unknown, numbers: Candidate[]): ExtractedValues {
   const out: ExtractedValues = {};
   if (!Array.isArray(raw)) return out;
-  for (const { key } of ZONING_RULES) {
+  for (const key of READ_MEASUREMENTS) {
     const picked = numbers.filter((c, i) => {
       const named = raw.some((r) => r && typeof r === 'object' && Number((r as { n?: unknown }).n) === i + 1 && (r as { is?: unknown }).is === key);
       const [min, max] = RANGE[key];
@@ -178,7 +178,7 @@ export function skippedNumbers(raw: unknown, numbers: Candidate[]): number[] {
 export function doubtSkipped(values: ExtractedValues, numbers: Candidate[], skipped: number[]): ExtractedValues {
   const kinds = new Set(skipped.map((n) => numbers[n - 1].kind));
   return Object.fromEntries(
-    Object.entries(values).map(([key, v]) => [key, kinds.has(KIND[key as Measurement]) ? { ...v, unsure: true } : v]),
+    Object.entries(values).map(([key, v]) => [key, kinds.has(KIND[key as ReadMeasurement]) ? { ...v, unsure: true } : v]),
   );
 }
 

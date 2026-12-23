@@ -1,12 +1,13 @@
 import { SHEETS, isBuilding, reviewTime, type Answers, type PermitKind, type ReviewTime } from './building';
 import {
-  ZONING_RULES,
   documentList,
   rulesetOf,
   zoningApplies,
+  zoningRules,
   type Measurement,
   type ZoningRule,
 } from './permit-rules';
+import { FIRST_LOT, HOUSE_NAME, rowOf, type House, type Lot } from './zones';
 import type { Extracted, ExtractedValues } from './read-numbers';
 
 export type Values = Partial<Record<Measurement, number>>;
@@ -16,6 +17,8 @@ export interface CheckInput {
   /** A minor variance when left out. */
   kind?: PermitKind;
   answers?: Answers;
+  /** Zone and facts about the lot. Left out by applications sent before the form asked. */
+  lot?: Lot;
   documents: string[];
   septic: boolean;
   condo: boolean;
@@ -53,6 +56,8 @@ export interface CheckResult {
   ruleset: ReturnType<typeof rulesetOf>;
   /** Set by law for building permits. */
   review: ReviewTime | null;
+  /** What the numbers were compared with. `house` is null when the zone is not known yet. */
+  zone: { code: string | null; house: string | null; exception: boolean; notCompared: string[] } | null;
   checkedAt: string;
   model: string | null;
   summary: string | null;
@@ -66,6 +71,8 @@ export interface CheckResult {
     sourceUrl: string;
     sourceNote: string;
     required: string;
+    /** What changed the limit, or what else to look at. */
+    note?: string;
     proposed: string;
     result: RuleResult;
     explanation: string;
@@ -92,7 +99,7 @@ export interface CheckResult {
 
 function show(n: number, unit: ZoningRule['unit']): string {
   if (unit === '%') return `${n}%`;
-  return unit === 'm' ? `${n} m` : `${n} ${n === 1 ? 'space' : 'spaces'}`;
+  return unit === 'm' || unit === 'm²' ? `${n} ${unit}` : `${n} ${n === 1 ? 'space' : 'spaces'}`;
 }
 
 interface Found extends Source { value: number; sure: boolean; approximate: boolean; loose: boolean }
@@ -106,7 +113,18 @@ export function runCheck(
   const files = input.files ?? [];
   const kind = input.kind ?? 'minor_variance';
   let heightFails = false;
-  const rules = (zoningApplies(kind) ? ZONING_RULES : []).map((r) => {
+  const lot = input.lot ?? FIRST_LOT;
+  const measured = zoningApplies(kind);
+  const row = measured ? rowOf(lot) : undefined;
+  const given = (key: Measurement) => input.confirmed?.[key] ?? input.measurements[key];
+  /** Some limits depend on another number. Only a number nobody doubts counts. */
+  const known = (key: Measurement) => {
+    const read = [extracted[key], ...files.map((f) => f.values[key])].find((e) => e && !e.approximate && !e.unsure);
+    return given(key) ?? read?.value;
+  };
+  const table = measured ? zoningRules(lot, { coverage: known('lotCoveragePct'), height: known('heightM'), frontage: known('lotFrontageM') }) : { rules: [], notCompared: [] };
+  const skipped = table.rules.filter((r) => r.optional && given(r.key) === undefined && !(kind === 'new_house' && r.id !== 'Z-08'));
+  const rules = table.rules.filter((r) => !skipped.includes(r)).map((r) => {
     const read = (e: Extracted | undefined, from: 'text' | 'file', name?: string): Found[] =>
       e ? [{ from, ...(name ? { name } : {}), value: e.value, shown: show(e.value, r.unit) + (e.original ? ` (${e.original})` : ''), quote: e.quote, sure: !e.approximate && !e.unsure, approximate: !!e.approximate, loose: !!e.original || from === 'file' }] : [];
     const own = (n: number | undefined, from: 'form' | 'staff'): Found[] =>
@@ -128,6 +146,7 @@ export function runCheck(
       sourceUrl: r.sourceUrl,
       sourceNote: r.sourceNote,
       required: `${r.kind === 'min' ? 'at least' : 'at most'} ${show(r.limit, r.unit)}`,
+      ...(r.note ? { note: r.note } : {}),
       quote: all.find((f) => f.from === 'text')?.quote ?? null,
       sources: all.map(({ from, name, shown, quote }) => ({ from, ...(name ? { name } : {}), shown, quote })),
     };
@@ -167,7 +186,11 @@ export function runCheck(
             : 'Another number in the description could not be read. A person confirms this one on the site plan.',
       };
     }
-    const ok = r.kind === 'min' ? best.value >= r.limit : best.value <= r.limit;
+    const within = (limit: number) => (r.kind === 'min' ? best.value >= limit : best.value <= limit);
+    const ok = within(r.limit);
+    // The answers leave open which limit applies, and the number lies between the two.
+    const maybe = ok ? r.strict?.find((m) => !within(m.limit)) : r.relaxed?.find((m) => (m.exactly ? best.value === m.limit : within(m.limit)));
+    if (maybe) return { ...base, proposed: best.shown, result: 'review' as const, valueFrom: best.from, explanation: maybe.why };
     if (!ok && r.key === 'heightM') heightFails = true;
     const gap = Math.round(Math.abs(best.value - r.limit) * 100) / 100;
     // Ontario lets a yard be up to 10% smaller without a variance, outside of a few areas.
@@ -216,7 +239,8 @@ export function runCheck(
   const n = (x: RuleResult) => rules.filter((r) => r.result === x).length;
   return {
     kind,
-    ruleset: rulesetOf(kind),
+    ruleset: rulesetOf(kind, lot),
+    zone: measured ? { code: row?.zone ?? null, house: row ? HOUSE_NAME[row.house as House] : null, exception: lot.exception === 'yes', notCompared: [...table.notCompared, ...skipped.map((r) => `${r.rule.replace(/^Minimum /, '').replace(/^./, (c) => c.toUpperCase())}: no number was given.`)] } : null,
     review: isBuilding(kind) ? reviewTime(kind) : null,
     checkedAt: new Date().toISOString(),
     model: ai.model,
