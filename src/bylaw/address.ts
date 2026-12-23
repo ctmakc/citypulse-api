@@ -108,6 +108,20 @@ export function parseHouse(
   };
 }
 
+/** "Don Mills Road East" -> DON MILLS / RD / E. A part the visitor left out is null. */
+export function splitStreet(
+  raw: string,
+): Pick<Asked, 'street' | 'type' | 'dir'> {
+  const words = cleanStreet(raw).split(' ').filter(Boolean);
+  let dir: string | null = null;
+  let type: string | null = null;
+  if (words.length > 1 && DIRS[words[words.length - 1]])
+    dir = DIRS[words.pop() as string];
+  if (words.length > 1 && TYPES[words[words.length - 1]])
+    type = TYPES[words.pop() as string];
+  return { street: words.join(' '), type, dir };
+}
+
 export interface Asked {
   house: number;
   /** Set when the visitor typed a range, "25-45 Trudelle". */
@@ -141,14 +155,7 @@ export function parseAddress(input: string): Asked | null {
   let houseTo = m[2] ? num(m[2]) : null;
   // Canada Post writes the unit first: 1205-500 Dawes Rd is unit 1205 of number 500.
   if (houseTo !== null && houseTo <= house) [house, houseTo] = [houseTo, null];
-  const words = cleanStreet(m[4]).split(' ').filter(Boolean);
-  let dir: string | null = null;
-  let type: string | null = null;
-  if (words.length > 1 && DIRS[words[words.length - 1]])
-    dir = DIRS[words.pop() as string];
-  if (words.length > 1 && TYPES[words[words.length - 1]])
-    type = TYPES[words.pop() as string];
-  const street = words.join(' ');
+  const { street, type, dir } = splitStreet(m[4]);
   if (!/[A-Z0-9]/.test(street)) return null;
   return { house, houseTo, suffix: m[3] ?? '', street, type, dir };
 }
