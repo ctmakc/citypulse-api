@@ -1,7 +1,9 @@
 // Building permits against a running server: every kind, answers, completeness, the last day for the decision.
 // Usage: node test/live-building.mjs https://host/api/v1   (removes its data at the end)
 import assert from 'node:assert/strict';
+import { standOnly } from './live-model.mjs';
 const API = process.argv[2] ?? 'http://localhost:3096/api/v1';
+standOnly(API);
 let n = 0;
 const ok = (name) => console.log(`ok ${++n} - ${name}`);
 async function call(method, path, token, body) {

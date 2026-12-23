@@ -23,6 +23,9 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3096
 
+# Reads printed text on photos when every model refuses (src/ai/local-reader.ts).
+RUN apk add --no-cache tesseract-ocr tesseract-ocr-data-eng
+
 # Run as an unprivileged user
 RUN addgroup -g 1001 -S nodejs \
   && adduser -u 1001 -S nestjs -G nodejs

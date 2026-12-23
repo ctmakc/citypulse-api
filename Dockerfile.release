@@ -3,6 +3,10 @@
 # A dependency added after the base image has to be copied here by name.
 ARG BASE
 FROM ${BASE}
+# Reads printed text on photos when every model refuses (src/ai/local-reader.ts).
+USER root
+RUN apk add --no-cache tesseract-ocr tesseract-ocr-data-eng
+USER nestjs
 COPY --chown=nestjs:nodejs dist ./dist
 COPY --chown=nestjs:nodejs prisma ./prisma
 COPY --chown=nestjs:nodejs node_modules/.prisma ./node_modules/.prisma

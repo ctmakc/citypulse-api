@@ -245,8 +245,8 @@ export class PermitFilesService {
       reading.note = /^(The picture is too|This demo city|No readable text)/.test(message) ? message : 'The file could not be read automatically.';
     }
     const done = { status: reading.note ? ('UNREAD' as const) : ('READ' as const), reading: reading as unknown as Prisma.InputJsonValue };
-    await this.prisma.permitFile.updateMany({ where: { id }, data: done });
-    // The applicant or a clerk may already have said what the file is.
+    // The applicant or a clerk may already have said what the file is. The status goes last: whoever sees "read" sees the document too.
     if (reading.docId) await this.prisma.permitFile.updateMany({ where: { id, docFrom: null }, data: { docId: reading.docId, docFrom: reading.docFrom } });
+    await this.prisma.permitFile.updateMany({ where: { id }, data: done });
   }
 }
