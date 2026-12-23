@@ -170,6 +170,8 @@ export class PermitsService implements OnApplicationBootstrap {
       where: { tenantId },
       orderBy: { createdAt: 'desc' },
       take: 200,
+      // The queue says which permits wait for a visit or an answer.
+      include: { inspections: { where: { status: { in: ['REQUESTED', 'SCHEDULED'] } }, select: { status: true, day: true } }, reviews: { where: { answeredAt: null }, select: { dueOn: true } } },
     });
   }
 
