@@ -48,12 +48,14 @@ export interface ZoningRule {
   sourceNote: string;
   kind: 'min' | 'max';
   limit: number;
+  /** A yard within 90% of the limit may need no variance: Planning Act, s. 34 (1.4). */
+  setback?: true;
   unit: 'm' | '%' | 'spaces';
 }
 
 export const ZONING_RULES: ZoningRule[] = [
-  { id: 'Z-01', key: 'rearYardM', rule: 'Minimum rear yard', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'min', limit: 6, unit: 'm' },
-  { id: 'Z-02', key: 'sideYardM', rule: 'Minimum interior side yard', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'min', limit: 1.2, unit: 'm' },
+  { id: 'Z-01', setback: true, key: 'rearYardM', rule: 'Minimum rear yard', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'min', limit: 6, unit: 'm' },
+  { id: 'Z-02', setback: true, key: 'sideYardM', rule: 'Minimum interior side yard', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'min', limit: 1.2, unit: 'm' },
   { id: 'Z-03', key: 'lotCoveragePct', rule: 'Maximum lot coverage', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'max', limit: 50, unit: '%' },
   { id: 'Z-04', key: 'heightM', rule: 'Maximum height', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'max', limit: 9.5, unit: 'm' },
   { id: 'Z-05', key: 'parkingSpaces', rule: 'Parking, single detached dwelling', clause: 'ZBL 001-2021 §6.3.5, Table 6-2', ...TABLE_6_2, kind: 'min', limit: 2, unit: 'spaces' },
@@ -97,7 +99,7 @@ export function documentList(kind: PermitKind, facts: { septic: boolean; condo: 
   }
   const known = conditionsFrom(kind, facts.answers);
   if (facts.variance !== undefined) known.zoning_noncompliant = facts.variance;
-  return documentsOf(kind).map(({ when, quote: _quote, ...d }) => ({ ...d, whenText: CONDITIONS[when], needed: known[when] }));
+  return documentsOf(kind).map(({ when, ...d }) => ({ ...d, whenText: CONDITIONS[when], needed: known[when] }));
 }
 export const titlesOf = (kind: PermitKind): { id: string; name: string; titles: string[] }[] => (isBuilding(kind) ? documentsOf(kind) : DOCUMENT_RULES);
 export const ALL_DOCUMENT_IDS = [...DOCUMENT_RULES.map((d) => d.id), ...BUILDING_DOCUMENTS.map((d) => d.id)];

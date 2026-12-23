@@ -71,6 +71,8 @@ export interface CheckResult {
     explanation: string;
     valueFrom: 'form' | 'text' | 'form and text' | 'staff' | 'file' | null;
     quote: string | null;
+    /** The number is clear, the yard is within 10% of the limit: a person checks where the lot is. */
+    nearLimit?: { basis: string; sourceUrl: string };
     sources: Source[];
   }[];
   documents: {
@@ -168,6 +170,17 @@ export function runCheck(
     const ok = r.kind === 'min' ? best.value >= r.limit : best.value <= r.limit;
     if (!ok && r.key === 'heightM') heightFails = true;
     const gap = Math.round(Math.abs(best.value - r.limit) * 100) / 100;
+    // Ontario lets a yard be up to 10% smaller without a variance, outside of a few areas.
+    if (!ok && r.setback && best.value >= r.limit * 0.9 - 1e-9) {
+      return {
+        ...base,
+        proposed: best.shown,
+        result: 'review' as const,
+        nearLimit: { basis: 'Planning Act, s. 34 (1.4)', sourceUrl: 'https://www.ontario.ca/laws/statute/90p13#BK55' },
+        valueFrom: best.from,
+        explanation: `${show(gap, r.unit)} below the minimum, but within 10% of it. Ontario law may allow this without a variance. It does not in the Greenbelt, on a lot without municipal water and sewer, or near a railway, a wetland or a shoreline. A person checks the lot.`,
+      };
+    }
     return {
       ...base,
       proposed: best.shown,
