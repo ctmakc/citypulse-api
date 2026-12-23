@@ -67,6 +67,16 @@ describe('CasesService', () => {
     expect(reads()).toBe(2);
   });
 
+  it('leaves out a file that a new base no longer has, instead of failing', async () => {
+    const { prisma, service } = setup([cand('kept'), cand('gone'), cand('gone-refused', { outcome: 'refused' })]);
+    const base = prisma.$queryRawUnsafe.getMockImplementation()!;
+    prisma.$queryRawUnsafe.mockImplementation(((sql: string, ...args: unknown[]) =>
+      sql.includes('ANY($1::text[])') && sql.includes('kb.decision') ? Promise.resolve([full('kept')]) : base(sql, ...args)) as never);
+    const [v] = (await service.similar(ask)).variances;
+    expect(v.cases.map((c) => c.id)).toEqual(['kept']);
+    expect(v.refused).toEqual([]);
+  });
+
   it('compares parking in spaces and names the unit', async () => {
     const { prisma, service } = setup([cand('a', { unit: 'spaces', required: 2, proposed: 1 })]);
     const r = await service.similar({ variances: [{ kind: 'parking', required: 2, proposed: 1 }] });
