@@ -107,3 +107,6 @@ export const LAW_BY_WORK: { work: RegExp; title: RegExp }[] = [
   { work: /\b(shed|cabana|gazebo|pergola|accessory|ancillary)\b/i, title: /accessory buildings|^maximum height$/i },
   { work: /\b(additional (residential|dwelling) unit|secondary suite|basement apartment|garden suite|laneway)\b/i, title: /(additional|secondary) (residential|dwelling|suite)/i },
 ];
+
+/** Unit a number is taken in when the request does not name one. Metres and parking spaces must never be compared. */
+export const unitOf = (kind: Kind): string => ({ lot_coverage: '%', landscaping: '%', lot_area: 'm2', floor_area: 'm2', parking: 'spaces' })[kind as string] ?? 'm';
