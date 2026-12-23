@@ -61,3 +61,41 @@ it('says that the description was not read when no model answered', () => {
   expect(text(null)).toContain('the description was not read');
   expect(text('some-model')).toContain('found no number');
 });
+
+describe('numbers and documents from files', () => {
+  const file = (over = {}) => ({ id: 'f-1', name: 'plan.pdf', version: 1, docId: 'D-08', doubt: null, values: {}, ...over });
+  const rear = (value: number, more = {}) => ({ rearYardM: { value, quote: `REAR YARD ${value} m`, ...more } });
+
+  it('uses a number from a file and names the file', () => {
+    const r = rule(runCheck(input({ files: [file({ values: rear(4.8) })] })), 'Z-01');
+    expect(r).toMatchObject({ result: 'fail', proposed: '4.8 m', valueFrom: 'file' });
+    expect(r.sources).toEqual([{ from: 'file', name: 'plan.pdf', shown: '4.8 m', quote: 'REAR YARD 4.8 m' }]);
+  });
+
+  it('sends a difference between the form and a file to a person', () => {
+    const r = rule(runCheck(input({ measurements: { rearYardM: 6.5 }, files: [file({ values: rear(4.8) })] })), 'Z-01');
+    expect(r).toMatchObject({ result: 'review', proposed: 'form 6.5 m, plan.pdf 4.8 m' });
+  });
+
+  it('a number from a picture alone is never a result', () => {
+    const r = rule(runCheck(input({ files: [file({ values: rear(6.4, { unsure: true }) })] })), 'Z-01');
+    expect(r).toMatchObject({ result: 'review', proposed: '6.4 m, to confirm' });
+    const typed = input({ measurements: { rearYardM: 6.4 }, files: [file({ values: rear(6.4, { unsure: true }) })] });
+    expect(rule(runCheck(typed), 'Z-01').result).toBe('pass');
+    typed.measurements.rearYardM = 9.4;
+    expect(rule(runCheck(typed), 'Z-01').result).toBe('review');
+  });
+
+  it('the number a clerk confirmed ends the argument', () => {
+    const r = runCheck(input({ measurements: { rearYardM: 6.5 }, confirmed: { rearYardM: 4.8 }, files: [file({ values: rear(6.5) })] }));
+    expect(rule(r, 'Z-01')).toMatchObject({ result: 'fail', valueFrom: 'staff' });
+  });
+
+  it('counts an attached document and flags the doubtful and unknown ones', () => {
+    const r = runCheck(input({ documents: [], files: [file(), file({ id: 'f-2', name: 'x.jpg', docId: 'D-07', doubt: 'look' }), file({ id: 'f-3', name: 'cat.png', docId: null })] }));
+    expect(doc(r, 'D-08')).toMatchObject({ result: 'provided', files: [{ name: 'plan.pdf', doubt: null }] });
+    expect(doc(r, 'D-07').files[0].doubt).toBe('look');
+    expect(r.unsorted).toEqual([{ id: 'f-3', name: 'cat.png', doubt: 'The file matches no document on the list.' }]);
+    expect(r.totals).toMatchObject({ files: 2, missing: 6 });
+  });
+});

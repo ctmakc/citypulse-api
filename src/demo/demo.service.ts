@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Cron } from '@nestjs/schedule';
 import { Prisma, UserRole } from '@prisma/client';
 import { publicCode } from '../common/codes';
+import { letter } from '../permits/letters';
 import { runCheck } from '../permits/permit-check';
 import { PrismaService } from '../prisma/prisma.service';
 import { ALERTS, ASSETS, PERMITS, PROJECTS, REPORTS, WORK_ORDERS } from './demo-data';
@@ -11,6 +12,7 @@ import { ALERTS, ASSETS, PERMITS, PROJECTS, REPORTS, WORK_ORDERS } from './demo-
 const HOUR = 3_600_000;
 const LIFETIME_HOURS = 24;
 const MAX_LIVE = 500;
+const CITY = 'City of Meridian (demo)';
 
 /** Every visitor gets their own demo city, so tenant isolation keeps visitors
  *  out of each other's data. Expired cities are deleted hourly. */
@@ -43,7 +45,7 @@ export class DemoService {
 
     await this.prisma.$transaction([
       this.prisma.tenant.create({
-        data: { id: tenantId, name: 'City of Meridian (demo)', demo: true, expiresAt },
+        data: { id: tenantId, name: CITY, demo: true, expiresAt },
       }),
       this.prisma.user.create({
         // Not a bcrypt hash: password login to a demo account is impossible.
@@ -74,17 +76,18 @@ export class DemoService {
           };
         }),
       }),
-      ...PERMITS.map(({ hoursAgo, ...p }) =>
-        this.prisma.permitApplication.create({
+      ...PERMITS.map(({ hoursAgo, ...p }) => {
+        const reference = publicCode('MV');
+        return this.prisma.permitApplication.create({
           data: {
-            ...p, tenantId, sample: true, reference: publicCode('MV'), checkStatus: 'SAMPLE',
+            ...p, tenantId, sample: true, reference, checkStatus: 'SAMPLE',
             createdAt: ago(hoursAgo),
             measurements: p.measurements as Prisma.InputJsonValue,
             check: runCheck({ ...p, septic: false, condo: false }) as unknown as Prisma.InputJsonValue,
-            events: { create: { type: 'SUBMITTED', actor: 'Applicant', createdAt: ago(hoursAgo) } },
+            events: { create: { type: 'SUBMITTED', actor: 'Applicant', createdAt: ago(hoursAgo), letter: letter('RECEIVED', { reference, address: p.address, createdAt: ago(hoursAgo) }, CITY) as unknown as Prisma.InputJsonValue } },
           },
-        }),
-      ),
+        });
+      }),
     ]);
 
     return {
@@ -118,6 +121,7 @@ export class DemoService {
     await this.prisma.$transaction([
       this.prisma.workOrder.deleteMany({ where }),
       this.prisma.report311.deleteMany({ where }),
+      this.prisma.permitFile.deleteMany({ where }),
       this.prisma.permitApplication.deleteMany({ where }),
       this.prisma.inspection.deleteMany({ where }),
       this.prisma.incident.deleteMany({ where }),

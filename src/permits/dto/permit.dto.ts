@@ -7,6 +7,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  IsUUID,
   Length,
   Max,
   MaxLength,
@@ -30,6 +31,23 @@ export class MeasurementsDto {
   @IsOptional() @IsNumber() @Min(0) @Max(100) frontLandscapePct?: number;
 }
 
+/** A file uploaded before, and what the applicant says it is. */
+export class ChosenFileDto {
+  @IsUUID() id: string;
+  @IsOptional() @IsIn(DOC_IDS) docId?: string | null;
+}
+
+export class UploadDto {
+  @IsString() @Length(1, 64) tenantId: string;
+  @IsUUID(4) batch: string;
+}
+export class BatchParam {
+  @IsUUID(4) batch: string;
+}
+export class StagedFileParam extends BatchParam {
+  @IsUUID() id: string;
+}
+
 export class CreatePermitDto {
   @IsString() @Length(1, 64) tenantId: string;
   @trim() @IsString() @Length(2, 120) applicantName: string;
@@ -39,6 +57,8 @@ export class CreatePermitDto {
   @IsOptional() @IsBoolean() septic?: boolean;
   @IsOptional() @IsBoolean() condo?: boolean;
   @IsOptional() @ValidateNested() @Type(() => MeasurementsDto) measurements?: MeasurementsDto;
+  @IsOptional() @IsUUID(4) batch?: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(15) @ValidateNested({ each: true }) @Type(() => ChosenFileDto) files?: ChosenFileDto[];
 }
 
 export class DecisionDto {
@@ -52,6 +72,14 @@ export class DecisionDto {
 export class RespondDto {
   @trim() @IsString() @Length(2, 2000) message: string;
   @IsOptional() @IsArray() @ArrayMaxSize(20) @IsIn(DOC_IDS, { each: true }) documents?: string[];
+  @IsOptional() @ValidateNested() @Type(() => MeasurementsDto) measurements?: MeasurementsDto;
+  @IsOptional() @IsUUID(4) batch?: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(15) @ValidateNested({ each: true }) @Type(() => ChosenFileDto) files?: ChosenFileDto[];
+}
+
+/** What a clerk settled after looking at the files. */
+export class ConfirmDto {
+  @IsOptional() @IsArray() @ArrayMaxSize(15) @ValidateNested({ each: true }) @Type(() => ChosenFileDto) files?: ChosenFileDto[];
   @IsOptional() @ValidateNested() @Type(() => MeasurementsDto) measurements?: MeasurementsDto;
 }
 

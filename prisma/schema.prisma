@@ -29,6 +29,7 @@ model Tenant {
   agents      AgentRun[]
   workOrders  WorkOrder[]
   permits     PermitApplication[]
+  permitFiles PermitFile[]
 
   @@index([demo, expiresAt])
 }
@@ -358,6 +359,8 @@ model PermitApplication {
   condo         Boolean  @default(false)
   /// Numbers typed by the applicant, keyed by measurement name.
   measurements  Json
+  /// Numbers a clerk read on the plan. They win over the form and the files.
+  confirmed     Json?
   status        PermitStatus      @default(SUBMITTED)
   checkStatus   PermitCheckStatus @default(PENDING)
   /// Result of the completeness + zoning check (see permits/permit-check.ts).
@@ -369,8 +372,44 @@ model PermitApplication {
   updatedAt     DateTime @updatedAt
 
   events        PermitEvent[]
+  files         PermitFile[]
 
   @@index([tenantId, createdAt])
+}
+
+enum PermitFileStatus {
+  READING
+  READ
+  UNREAD
+}
+
+/// Kept in the database, so a file is deleted in the same step as its application or demo city.
+model PermitFile {
+  id            String   @id @default(uuid())
+  tenantId      String
+  tenant        Tenant   @relation(fields: [tenantId], references: [id])
+  /// Random key of one upload form: the only key to a file before the application is sent.
+  batch         String
+  applicationId String?
+  application   PermitApplication? @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  name          String
+  mime          String
+  size          Int
+  data          Bytes
+  /// Which required document the file counts as.
+  docId         String?
+  /// 'title', 'model', 'applicant' or 'staff'.
+  docFrom       String?
+  version       Int      @default(1)
+  replacedAt    DateTime?
+  status        PermitFileStatus @default(READING)
+  /// See permits/files/read-file.ts, FileReading.
+  reading       Json?
+  createdAt     DateTime @default(now())
+
+  @@index([applicationId])
+  @@index([tenantId, batch])
+  @@index([createdAt])
 }
 
 model PermitEvent {
@@ -380,6 +419,8 @@ model PermitEvent {
   type          String
   actor         String
   note          String?
+  /// The letter to the applicant this event produced: { subject, body, attachment? }.
+  letter        Json?
   createdAt     DateTime @default(now())
 
   @@index([applicationId, createdAt])

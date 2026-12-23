@@ -6,6 +6,7 @@ import {
   Param,
   Post,
   Request,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -15,7 +16,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import type { JwtPayload } from '../auth/decorators/current-user.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { CreatePermitDto, DecisionDto, ReferenceParam, RespondDto } from './dto/permit.dto';
+import { ConfirmDto, CreatePermitDto, DecisionDto, ReferenceParam, RespondDto } from './dto/permit.dto';
 import { DOCUMENT_RULES, RULESET, ZONING_RULES } from './permit-rules';
 import { PermitsService } from './permits.service';
 
@@ -45,6 +46,14 @@ export class PermitsController {
   @ApiOperation({ summary: 'Status by reference number (public; the number is the secret)' })
   track(@Param() p: ReferenceParam) {
     return this.service.track(p.reference);
+  }
+
+  @Get('track/:reference/decision.pdf')
+  @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  @ApiOperation({ summary: 'The decision as a PDF (public, by reference)' })
+  async decisionFile(@Param() { reference }: ReferenceParam): Promise<StreamableFile> {
+    const { name, data } = await this.service.decisionFile(reference);
+    return new StreamableFile(data, { type: 'application/pdf', disposition: `inline; filename="${name}"` });
   }
 
   @Post('track/:reference/respond')
@@ -84,6 +93,16 @@ export class PermitsController {
   @ApiOperation({ summary: 'Record the decision of a person' })
   decide(@Request() req: Req, @Param('id') id: string, @Body() dto: DecisionDto) {
     return this.service.decide(req.user.tenantId, id, req.user.userId, dto);
+  }
+
+  @Post(':id/confirm')
+  @HttpCode(200)
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.CITY_MANAGER, UserRole.OWNER)
+  @ApiOperation({ summary: 'A clerk settles doubtful files and numbers; the comparison runs again' })
+  confirm(@Request() req: Req, @Param('id') id: string, @Body() dto: ConfirmDto) {
+    return this.service.confirm(req.user.tenantId, id, req.user.userId, dto);
   }
 
   @Post(':id/recheck')

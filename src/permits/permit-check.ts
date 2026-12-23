@@ -5,7 +5,7 @@ import {
   type Measurement,
   type ZoningRule,
 } from './permit-rules';
-import type { ExtractedValues } from './read-numbers';
+import type { Extracted, ExtractedValues } from './read-numbers';
 
 export type Values = Partial<Record<Measurement, number>>;
 export type RuleResult = 'pass' | 'fail' | 'review';
@@ -16,6 +16,29 @@ export interface CheckInput {
   condo: boolean;
   measurements: Values;
   proposal: string;
+  /** Read on the plan by a clerk. */
+  confirmed?: Values;
+  files?: CheckedFile[];
+}
+
+/** One attached file as the check needs it. */
+export interface CheckedFile {
+  id: string;
+  name: string;
+  version: number;
+  docId: string | null;
+  /** Why a person has to look at the file; null when nothing is in doubt. */
+  doubt: string | null;
+  values: ExtractedValues;
+}
+
+/** One place a number was read from. */
+export interface Source {
+  from: 'staff' | 'form' | 'text' | 'file';
+  /** File name. */
+  name?: string;
+  shown: string;
+  quote: string | null;
 }
 
 export interface CheckResult {
@@ -23,8 +46,11 @@ export interface CheckResult {
   checkedAt: string;
   model: string | null;
   summary: string | null;
+  /** What was read in the description, kept to run the comparison again without the model. */
+  read: ExtractedValues;
   rules: {
     id: string;
+    key: Measurement;
     rule: string;
     clause: string;
     sourceUrl: string;
@@ -33,8 +59,9 @@ export interface CheckResult {
     proposed: string;
     result: RuleResult;
     explanation: string;
-    valueFrom: 'form' | 'text' | 'form and text' | null;
+    valueFrom: 'form' | 'text' | 'form and text' | 'staff' | 'file' | null;
     quote: string | null;
+    sources: Source[];
   }[];
   documents: {
     id: string;
@@ -43,8 +70,11 @@ export interface CheckResult {
     sourceUrl: string;
     whenText: string;
     result: 'provided' | 'missing' | 'not-required';
+    files: { id: string; name: string; version: number; doubt: string | null }[];
   }[];
-  totals: { pass: number; fail: number; review: number; missing: number };
+  /** Files that match no document on the list. */
+  unsorted: { id: string; name: string; doubt: string }[];
+  totals: { pass: number; fail: number; review: number; missing: number; files: number };
 }
 
 function show(n: number, unit: ZoningRule['unit']): string {
@@ -52,67 +82,85 @@ function show(n: number, unit: ZoningRule['unit']): string {
   return unit === 'm' ? `${n} m` : `${n} ${n === 1 ? 'space' : 'spaces'}`;
 }
 
+interface Found extends Source { value: number; sure: boolean; approximate: boolean; loose: boolean }
+
 /** Plain comparison of numbers with the by-law. No model is involved here. */
 export function runCheck(
   input: CheckInput,
   extracted: ExtractedValues = {},
   ai: { model: string | null; summary: string | null } = { model: null, summary: null },
 ): CheckResult {
+  const files = input.files ?? [];
   let heightFails = false;
   const rules = ZONING_RULES.map((r) => {
-    const typed = input.measurements[r.key];
-    const read = extracted[r.key];
-    const required = `${r.kind === 'min' ? 'at least' : 'at most'} ${show(r.limit, r.unit)}`;
+    const read = (e: Extracted | undefined, from: 'text' | 'file', name?: string): Found[] =>
+      e ? [{ from, ...(name ? { name } : {}), value: e.value, shown: show(e.value, r.unit) + (e.original ? ` (${e.original})` : ''), quote: e.quote, sure: !e.approximate && !e.unsure, approximate: !!e.approximate, loose: !!e.original || from === 'file' }] : [];
+    const own = (n: number | undefined, from: 'form' | 'staff'): Found[] =>
+      n === undefined ? [] : [{ from, value: n, shown: show(n, r.unit), quote: null, sure: true, approximate: false, loose: false }];
+    const confirmed = own(input.confirmed?.[r.key], 'staff');
+    const all = confirmed.length ? confirmed : [
+      ...own(input.measurements[r.key], 'form'),
+      ...read(extracted[r.key], 'text'),
+      ...files.flatMap((f) => read(f.values[r.key], 'file', f.name)),
+    ];
+    const sure = all.filter((f) => f.sure);
+    // A number from a picture is weaker than a typed one, but a difference is still worth a look.
+    const compared = all.filter((f) => f.sure || f.from === 'file');
     const base = {
       id: r.id,
+      key: r.key,
       rule: r.rule,
       clause: r.clause,
       sourceUrl: r.sourceUrl,
       sourceNote: r.sourceNote,
-      required,
-      quote: read?.quote ?? null,
+      required: `${r.kind === 'min' ? 'at least' : 'at most'} ${show(r.limit, r.unit)}`,
+      quote: all.find((f) => f.from === 'text')?.quote ?? null,
+      sources: all.map(({ from, name, shown, quote }) => ({ from, ...(name ? { name } : {}), shown, quote })),
     };
-    if (typed !== undefined && read && !read.approximate && !read.unsure && Math.abs(typed - read.value) > (read.original ? 0.02 : 0.001)) {
+    const differ = compared.some((a) => compared.some((b) => Math.abs(a.value - b.value) > (a.loose || b.loose ? 0.02 : 0.001)));
+    if (differ) {
+      const places = new Set(compared.map((f) => f.from));
       return {
         ...base,
-        proposed: `form ${show(typed, r.unit)}, text ${show(read.value, r.unit)}${read.original ? ` (${read.original})` : ''}`,
+        proposed: compared.map((f) => `${f.from === 'file' ? f.name : f.from} ${f.shown}`).join(', '),
         result: 'review' as const,
-        valueFrom: 'form and text' as const,
-        explanation: 'The form and the description give different numbers. A person has to confirm which one is right.',
+        valueFrom: places.size === 2 && places.has('form') && places.has('text') ? ('form and text' as const) : ('file' as const),
+        explanation: `${places.has('file') ? 'The numbers do not agree' : 'The form and the description give different numbers'}. A person has to confirm which one is right.`,
       };
     }
-    const value = typed ?? read?.value;
-    if (value === undefined) {
+    const best = sure[0] ?? all[0];
+    if (!best) {
       return {
         ...base,
         proposed: 'not stated',
         result: 'review' as const,
         valueFrom: null,
         explanation: ai.model
-          ? 'The check found no number for this in the form or the description. A person confirms it on the site plan.'
+          ? `The check found no number for this in the form${files.length ? ', the files' : ''} or the description. A person confirms it on the site plan.`
           : 'The form has no number for this, and the description was not read. A person confirms it on the site plan.',
       };
     }
-    if (typed === undefined && (read?.approximate || read?.unsure)) {
+    if (!best.sure) {
       return {
         ...base,
-        proposed: `${show(value, r.unit)}, ${read.approximate ? 'not exact' : 'to confirm'}`,
+        proposed: `${show(best.value, r.unit)}, ${best.approximate ? 'not exact' : 'to confirm'}`,
         result: 'review' as const,
-        valueFrom: 'text' as const,
-        explanation: read.approximate
-          ? 'The description does not give an exact number. A person confirms it on the site plan.'
-          : 'Another number in the description could not be read. A person confirms this one on the site plan.',
+        valueFrom: best.from,
+        explanation: best.approximate
+          ? 'The text does not give an exact number. A person confirms it on the site plan.'
+          : best.from === 'file'
+            ? 'The number was read from a picture or only in part. A person compares it with the file.'
+            : 'Another number in the description could not be read. A person confirms this one on the site plan.',
       };
     }
-    const ok = r.kind === 'min' ? value >= r.limit : value <= r.limit;
+    const ok = r.kind === 'min' ? best.value >= r.limit : best.value <= r.limit;
     if (!ok && r.key === 'heightM') heightFails = true;
-    const gap = Math.round(Math.abs(value - r.limit) * 100) / 100;
+    const gap = Math.round(Math.abs(best.value - r.limit) * 100) / 100;
     return {
       ...base,
-      proposed: show(value, r.unit) + (typed === undefined && read?.original ? ` (${read.original})` : ''),
+      proposed: best.shown,
       result: ok ? ('pass' as const) : ('fail' as const),
-      valueFrom:
-        typed !== undefined && read ? ('form and text' as const) : typed !== undefined ? ('form' as const) : ('text' as const),
+      valueFrom: best.from === 'form' && sure.some((f) => f.from === 'text') ? ('form and text' as const) : best.from,
       explanation: ok
         ? 'Meets the standard.'
         : `${show(gap, r.unit)} ${r.kind === 'min' ? 'below the minimum' : 'above the maximum'}. A variance is needed and must be listed on the Variance Chart.`,
@@ -125,18 +173,25 @@ export function runCheck(
     septic: input.septic,
     condo: input.condo,
   };
-  const documents = DOCUMENT_RULES.map((d) => ({
-    id: d.id,
-    name: d.name,
-    basis: d.basis,
-    sourceUrl: d.sourceUrl,
-    whenText: d.whenText,
-    result: !applies[d.when]
-      ? ('not-required' as const)
-      : input.documents.includes(d.id)
+  const documents = DOCUMENT_RULES.map((d) => {
+    const attached = files.filter((f) => f.docId === d.id);
+    return {
+      id: d.id,
+      name: d.name,
+      basis: d.basis,
+      sourceUrl: d.sourceUrl,
+      whenText: d.whenText,
+      result: attached.length || (applies[d.when] && input.documents.includes(d.id))
         ? ('provided' as const)
-        : ('missing' as const),
-  }));
+        : applies[d.when]
+          ? ('missing' as const)
+          : ('not-required' as const),
+      files: attached.map(({ id, name, version, doubt }) => ({ id, name, version, doubt })),
+    };
+  });
+  const unsorted = files
+    .filter((f) => !f.docId)
+    .map((f) => ({ id: f.id, name: f.name, doubt: f.doubt ?? 'The file matches no document on the list.' }));
 
   const n = (x: RuleResult) => rules.filter((r) => r.result === x).length;
   return {
@@ -144,13 +199,16 @@ export function runCheck(
     checkedAt: new Date().toISOString(),
     model: ai.model,
     summary: ai.summary,
+    read: extracted,
     rules,
     documents,
+    unsorted,
     totals: {
       pass: n('pass'),
       fail: n('fail'),
       review: n('review'),
       missing: documents.filter((d) => d.result === 'missing').length,
+      files: files.filter((f) => f.doubt || !f.docId).length,
     },
   };
 }
