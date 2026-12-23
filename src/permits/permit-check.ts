@@ -1,7 +1,9 @@
+import { SHEETS, isBuilding, reviewTime, type Answers, type PermitKind, type ReviewTime } from './building';
 import {
-  DOCUMENT_RULES,
-  RULESET,
   ZONING_RULES,
+  documentList,
+  rulesetOf,
+  zoningApplies,
   type Measurement,
   type ZoningRule,
 } from './permit-rules';
@@ -11,6 +13,9 @@ export type Values = Partial<Record<Measurement, number>>;
 export type RuleResult = 'pass' | 'fail' | 'review';
 
 export interface CheckInput {
+  /** A minor variance when left out. */
+  kind?: PermitKind;
+  answers?: Answers;
   documents: string[];
   septic: boolean;
   condo: boolean;
@@ -27,6 +32,8 @@ export interface CheckedFile {
   name: string;
   version: number;
   docId: string | null;
+  /** Other documents whose title stands on a page of the same file. */
+  also?: string[];
   /** Why a person has to look at the file; null when nothing is in doubt. */
   doubt: string | null;
   values: ExtractedValues;
@@ -42,7 +49,10 @@ export interface Source {
 }
 
 export interface CheckResult {
-  ruleset: typeof RULESET;
+  kind: PermitKind;
+  ruleset: ReturnType<typeof rulesetOf>;
+  /** Set by law for building permits. */
+  review: ReviewTime | null;
   checkedAt: string;
   model: string | null;
   summary: string | null;
@@ -61,6 +71,8 @@ export interface CheckResult {
     explanation: string;
     valueFrom: 'form' | 'text' | 'form and text' | 'staff' | 'file' | null;
     quote: string | null;
+    /** The number is clear, the yard is within 10% of the limit: a person checks where the lot is. */
+    nearLimit?: { basis: string; sourceUrl: string };
     sources: Source[];
   }[];
   documents: {
@@ -69,12 +81,13 @@ export interface CheckResult {
     basis: string;
     sourceUrl: string;
     whenText: string;
-    result: 'provided' | 'missing' | 'not-required';
+    /** 'ask': a person says whether this project needs it. */
+    result: 'provided' | 'missing' | 'not-required' | 'ask';
     files: { id: string; name: string; version: number; doubt: string | null }[];
   }[];
   /** Files that match no document on the list. */
   unsorted: { id: string; name: string; doubt: string }[];
-  totals: { pass: number; fail: number; review: number; missing: number; files: number };
+  totals: { pass: number; fail: number; review: number; missing: number; files: number; ask: number };
 }
 
 function show(n: number, unit: ZoningRule['unit']): string {
@@ -91,8 +104,9 @@ export function runCheck(
   ai: { model: string | null; summary: string | null } = { model: null, summary: null },
 ): CheckResult {
   const files = input.files ?? [];
+  const kind = input.kind ?? 'minor_variance';
   let heightFails = false;
-  const rules = ZONING_RULES.map((r) => {
+  const rules = (zoningApplies(kind) ? ZONING_RULES : []).map((r) => {
     const read = (e: Extracted | undefined, from: 'text' | 'file', name?: string): Found[] =>
       e ? [{ from, ...(name ? { name } : {}), value: e.value, shown: show(e.value, r.unit) + (e.original ? ` (${e.original})` : ''), quote: e.quote, sure: !e.approximate && !e.unsure, approximate: !!e.approximate, loose: !!e.original || from === 'file' }] : [];
     const own = (n: number | undefined, from: 'form' | 'staff'): Found[] =>
@@ -156,6 +170,17 @@ export function runCheck(
     const ok = r.kind === 'min' ? best.value >= r.limit : best.value <= r.limit;
     if (!ok && r.key === 'heightM') heightFails = true;
     const gap = Math.round(Math.abs(best.value - r.limit) * 100) / 100;
+    // Ontario lets a yard be up to 10% smaller without a variance, outside of a few areas.
+    if (!ok && r.setback && best.value >= r.limit * 0.9 - 1e-9) {
+      return {
+        ...base,
+        proposed: best.shown,
+        result: 'review' as const,
+        nearLimit: { basis: 'Planning Act, s. 34 (1.4)', sourceUrl: 'https://www.ontario.ca/laws/statute/90p13#BK55' },
+        valueFrom: best.from,
+        explanation: `${show(gap, r.unit)} below the minimum, but within 10% of it. Ontario law may allow this without a variance. It does not in the Greenbelt, on a lot without municipal water and sewer, or near a railway, a wetland or a shoreline. A person checks the lot.`,
+      };
+    }
     return {
       ...base,
       proposed: best.shown,
@@ -163,29 +188,24 @@ export function runCheck(
       valueFrom: best.from === 'form' && sure.some((f) => f.from === 'text') ? ('form and text' as const) : best.from,
       explanation: ok
         ? 'Meets the standard.'
-        : `${show(gap, r.unit)} ${r.kind === 'min' ? 'below the minimum' : 'above the maximum'}. A variance is needed and must be listed on the Variance Chart.`,
+        : `${show(gap, r.unit)} ${r.kind === 'min' ? 'below the minimum' : 'above the maximum'}. ${isBuilding(kind) ? 'The Committee of Adjustment has to allow it before a building permit.' : 'A variance is needed and must be listed on the Variance Chart.'}`,
     };
   });
 
-  const applies = {
-    always: true,
-    height: heightFails,
-    septic: input.septic,
-    condo: input.condo,
-  };
-  const documents = DOCUMENT_RULES.map((d) => {
-    const attached = files.filter((f) => f.docId === d.id);
+  const variance = !rules.length ? undefined : rules.some((r) => r.result === 'fail') ? true : rules.every((r) => r.result === 'pass') ? false : undefined;
+  const holds = (id: string) => files.filter((f) => f.docId === id || f.also?.includes(id));
+  const documents = documentList(kind, { septic: input.septic, condo: input.condo, answers: input.answers ?? {}, heightFails, variance }).map(({ needed, titles: _titles, ...d }) => {
+    // Separate sheets add up to the set of construction drawings.
+    const attached = d.id === 'construction_drawings' ? [...new Set([d.id, ...SHEETS].flatMap(holds))] : holds(d.id);
     return {
-      id: d.id,
-      name: d.name,
-      basis: d.basis,
-      sourceUrl: d.sourceUrl,
-      whenText: d.whenText,
-      result: attached.length || (applies[d.when] && input.documents.includes(d.id))
+      ...d,
+      result: attached.length || (needed !== false && input.documents.includes(d.id))
         ? ('provided' as const)
-        : applies[d.when]
-          ? ('missing' as const)
-          : ('not-required' as const),
+        : needed === undefined
+          ? ('ask' as const)
+          : needed
+            ? ('missing' as const)
+            : ('not-required' as const),
       files: attached.map(({ id, name, version, doubt }) => ({ id, name, version, doubt })),
     };
   });
@@ -195,7 +215,9 @@ export function runCheck(
 
   const n = (x: RuleResult) => rules.filter((r) => r.result === x).length;
   return {
-    ruleset: RULESET,
+    kind,
+    ruleset: rulesetOf(kind),
+    review: isBuilding(kind) ? reviewTime(kind) : null,
     checkedAt: new Date().toISOString(),
     model: ai.model,
     summary: ai.summary,
@@ -209,6 +231,7 @@ export function runCheck(
       review: n('review'),
       missing: documents.filter((d) => d.result === 'missing').length,
       files: files.filter((f) => f.doubt || !f.docId).length,
+      ask: documents.filter((d) => d.result === 'ask').length,
     },
   };
 }

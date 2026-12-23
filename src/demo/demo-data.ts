@@ -1,4 +1,5 @@
 import type { AssetType, Priority, ReportStatus, RiskLevel, Severity, WorkOrderStatus } from '@prisma/client';
+import type { Answers, PermitKind } from '../permits/building';
 import type { Values } from '../permits/permit-check';
 
 /** Sample records of the fictional City of Meridian. */
@@ -36,7 +37,7 @@ export const WORK_ORDERS: {
 const ALL = ['D-01', 'D-02', 'D-03', 'D-04', 'D-05', 'D-06', 'D-07', 'D-08'];
 export const PERMITS: {
   applicantName: string; address: string; proposal: string; documents: string[];
-  measurements: Values; hoursAgo: number;
+  measurements: Values; hoursAgo: number; kind?: PermitKind; answers?: Answers;
 }[] = [
   {
     applicantName: 'Sample applicant A', address: '14 Example Crescent', hoursAgo: 27,
@@ -49,6 +50,13 @@ export const PERMITS: {
     proposal: 'Second-storey addition over the existing garage of a single detached dwelling. Building height becomes 9.9 m.',
     documents: ALL,
     measurements: { rearYardM: 7.4, sideYardM: 1.5, lotCoveragePct: 38, heightM: 9.9, parkingSpaces: 2, frontLandscapePct: 55 },
+  },
+  {
+    kind: 'deck', applicantName: 'Sample applicant C', address: '22 Sample Lane', hoursAgo: 8,
+    proposal: 'Wooden deck at the back of a detached house, 3.6 m by 5 m, 0.9 m above the ground.',
+    answers: { agent: 'no', professional: 'no', trees: 'no', conservation: 'unsure', heritage: 'no', variance: 'no', guards: 'no' },
+    documents: ['application_form', 'applicable_laws_form', 'site_plan', 'foundation_plan', 'elevations', 'plan_view', 'schedule_1'],
+    measurements: {},
   },
 ];
 

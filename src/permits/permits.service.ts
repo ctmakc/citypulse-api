@@ -1,12 +1,15 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   Logger,
   NotFoundException,
+  type OnApplicationBootstrap,
 } from '@nestjs/common';
 import { PermitApplication, PermitStatus, Prisma } from '@prisma/client';
 import { AiLimitError, AiService } from '../ai/ai.service';
 import { publicCode } from '../common/codes';
+import { KIND_NAME, addBusinessDays, type Answers, type PermitKind } from './building';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertOpenTenant } from '../tenants/open-tenant';
 import { ConfirmDto, CreatePermitDto, DecisionDto, RespondDto } from './dto/permit.dto';
@@ -19,6 +22,7 @@ import {
   type CheckResult,
   type Values,
 } from './permit-check';
+import { zoningApplies } from './permit-rules';
 import { EXTRACTION_PROMPT, assignNumbers, byPosition, doubtSkipped, findNumbers, readingTask, skippedNumbers } from './read-numbers';
 
 const FINAL: PermitStatus[] = ['APPROVED', 'DECLINED'];
@@ -31,7 +35,7 @@ const stated = (m: object | undefined) =>
 const asJson = (v: unknown) => v as Prisma.InputJsonValue;
 
 @Injectable()
-export class PermitsService {
+export class PermitsService implements OnApplicationBootstrap {
   private readonly logger = new Logger(PermitsService.name);
 
   constructor(
@@ -47,7 +51,9 @@ export class PermitsService {
     const app = await this.prisma.permitApplication.create({
       data: {
         tenantId: dto.tenantId,
-        reference: publicCode('MV'),
+        kind: dto.kind ?? 'minor_variance',
+        answers: asJson(dto.answers ?? {}),
+        reference: publicCode(dto.kind && dto.kind !== 'minor_variance' ? 'BP' : 'MV'),
         applicantName: dto.applicantName,
         address: dto.address,
         proposal: dto.proposal,
@@ -72,6 +78,8 @@ export class PermitsService {
     if (!app) throw new NotFoundException('No application with this reference number');
     return {
       reference: app.reference,
+      kind: app.kind,
+      dueOn: app.dueOn,
       address: app.address,
       proposal: app.proposal,
       status: app.status,
@@ -122,7 +130,7 @@ export class PermitsService {
     const app = await this.prisma.permitApplication.findUnique({ where: { reference: reference.trim().toUpperCase() }, include: { tenant: { select: { name: true } } } });
     if (!app || !FINAL.includes(app.status) || !app.decidedAt) throw new NotFoundException('There is no decision with this reference number');
     const data = await decisionPdf({
-      city: app.tenant.name, reference: app.reference, address: app.address, proposal: app.proposal,
+      city: app.tenant.name, reference: app.reference, kind: KIND_NAME[app.kind as PermitKind], address: app.address, proposal: app.proposal,
       approved: app.status === 'APPROVED', note: app.decisionNote ?? '', decidedBy: app.decidedBy ?? 'City staff',
       decidedAt: app.decidedAt, receivedAt: app.createdAt, check: app.check as unknown as CheckResult | null,
     });
@@ -135,7 +143,7 @@ export class PermitsService {
   }
 
   /** One event in the history together with the letter it produces. Nothing is emailed. */
-  private async write(app: Pick<PermitApplication, 'id' | 'tenantId' | 'reference' | 'address' | 'createdAt'>, kind: LetterKind, type: string, actor: string, more: { note?: string; files?: string[] }, note?: string): Promise<void> {
+  private async write(app: Pick<PermitApplication, 'id' | 'tenantId' | 'reference' | 'address' | 'createdAt' | 'kind'>, kind: LetterKind, type: string, actor: string, more: Parameters<typeof letter>[3], note?: string): Promise<void> {
     const city = (await this.prisma.tenant.findUniqueOrThrow({ where: { id: app.tenantId }, select: { name: true } })).name;
     await this.prisma.permitEvent.create({ data: { applicationId: app.id, type, actor, note, letter: asJson(letter(kind, app, city, more)) } });
   }
@@ -230,8 +238,30 @@ export class PermitsService {
     return this.get(tenantId, id);
   }
 
+  /** A clerk accepts the application as complete. For a building permit the time for the decision runs from here. */
+  async complete(tenantId: string, id: string, userId: string) {
+    const app = await this.prisma.permitApplication.findFirst({ where: { id, tenantId } });
+    if (!app) throw new NotFoundException('Application not found');
+    const { review, totals } = (app.check ?? {}) as unknown as Partial<CheckResult>;
+    if (!review || !totals) throw new BadRequestException('Only a checked building permit application has a time for the decision');
+    if (app.checkStatus === 'PENDING') throw new ConflictException('The check is still running');
+    if (totals.missing || totals.files) throw new ConflictException('Documents are missing or a file has not been looked at');
+    const now = new Date();
+    const dueOn = addBusinessDays(now, review.days);
+    const changed = await this.prisma.permitApplication.updateMany({
+      where: { id, tenantId, completeAt: null, status: { notIn: FINAL } },
+      data: { completeAt: now, dueOn },
+    });
+    if (!changed.count) throw new ConflictException('The application is already complete or decided');
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    await this.write(app, 'COMPLETE', 'COMPLETE', user?.name ?? 'City staff', { days: review.days, dueOn });
+    return this.get(tenantId, id);
+  }
+
   private inputOf(app: PermitApplication): CheckInput {
     return {
+      kind: app.kind as PermitKind,
+      answers: (app.answers as Answers | null) ?? {},
       documents: app.documents,
       septic: app.septic,
       condo: app.condo,
@@ -242,6 +272,16 @@ export class PermitsService {
   }
 
   // ── Check ─────────────────────────────────────────────────────────────
+
+  /** A restart cuts off running checks. Without this they would say "running" for ever. */
+  async onApplicationBootstrap(): Promise<void> {
+    const cut = await this.prisma.permitApplication.findMany({ where: { checkStatus: 'PENDING' }, take: 200 });
+    if (cut.length) this.logger.log(`Running ${cut.length} interrupted checks again`);
+    void (async () => {
+      await this.files.resume();
+      for (const app of cut) await this.check(app).catch((err: Error) => this.logger.error(`Check of ${app.id} failed: ${err.message}`));
+    })().catch((err: Error) => this.logger.error(`Interrupted checks: ${err.message}`));
+  }
 
   /** Runs after the response is sent; the client polls checkStatus. */
   private startCheck(app: PermitApplication): void {
@@ -254,7 +294,8 @@ export class PermitsService {
     const input: CheckInput = { ...this.inputOf(app), files: await this.files.forCheck(app.id) };
     let status: 'DONE' | 'UNAVAILABLE' | 'LIMIT' = 'DONE';
     let result = runCheck(input);
-    try {
+    // Decks, suites and demolition are not measured: there is nothing to ask a model.
+    if (zoningApplies(input.kind ?? 'minor_variance')) try {
       const used = await this.prisma.permitEvent.count({
         where: { type: 'CHECKED', application: { tenantId: app.tenantId } },
       });

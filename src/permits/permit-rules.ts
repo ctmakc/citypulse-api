@@ -1,3 +1,6 @@
+import { BUILDING_DOCUMENTS } from './building-documents';
+import { CONDITIONS, KIND_NAME, conditionsFrom, documentsOf, isBuilding, type Answers, type PermitKind } from './building';
+
 /**
  * City of Vaughan rule set for a minor variance on a single detached dwelling
  * in the R3 zone. Every value was read from the City's public documents; the
@@ -45,12 +48,14 @@ export interface ZoningRule {
   sourceNote: string;
   kind: 'min' | 'max';
   limit: number;
+  /** A yard within 90% of the limit may need no variance: Planning Act, s. 34 (1.4). */
+  setback?: true;
   unit: 'm' | '%' | 'spaces';
 }
 
 export const ZONING_RULES: ZoningRule[] = [
-  { id: 'Z-01', key: 'rearYardM', rule: 'Minimum rear yard', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'min', limit: 6, unit: 'm' },
-  { id: 'Z-02', key: 'sideYardM', rule: 'Minimum interior side yard', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'min', limit: 1.2, unit: 'm' },
+  { id: 'Z-01', setback: true, key: 'rearYardM', rule: 'Minimum rear yard', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'min', limit: 6, unit: 'm' },
+  { id: 'Z-02', setback: true, key: 'sideYardM', rule: 'Minimum interior side yard', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'min', limit: 1.2, unit: 'm' },
   { id: 'Z-03', key: 'lotCoveragePct', rule: 'Maximum lot coverage', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'max', limit: 50, unit: '%' },
   { id: 'Z-04', key: 'heightM', rule: 'Maximum height', clause: 'ZBL 001-2021 §7.2.3, Table 7-4 (R3)', ...TABLE_7_4, kind: 'max', limit: 9.5, unit: 'm' },
   { id: 'Z-05', key: 'parkingSpaces', rule: 'Parking, single detached dwelling', clause: 'ZBL 001-2021 §6.3.5, Table 6-2', ...TABLE_6_2, kind: 'min', limit: 2, unit: 'spaces' },
@@ -82,3 +87,32 @@ export const DOCUMENT_RULES: DocumentRule[] = [
   { id: 'D-10', name: 'Septic Form', titles: ['septic form', 'septic system'], basis: 'Vaughan MV Required Documentation', sourceUrl: MV_DOCS, when: 'septic', whenText: 'Only for a lot on a private septic system' },
   { id: 'D-11', name: 'Condominium Corporation authorization letter', titles: ['condominium corporation'], basis: 'Vaughan MV Required Documentation', sourceUrl: MV_DOCS, when: 'condo', whenText: 'Only for condominium property' },
 ];
+
+/** One line of a completeness list, for any kind of permit. */
+export interface ListedDocument { id: string; name: string; titles: string[]; basis: string; sourceUrl: string; whenText: string; needed: boolean | undefined }
+
+/** Which documents the City asks for. `needed` is undefined when a person has to say. */
+export function documentList(kind: PermitKind, facts: { septic: boolean; condo: boolean; answers: Answers; heightFails: boolean; variance: boolean | undefined }): ListedDocument[] {
+  if (!isBuilding(kind)) {
+    const applies = { always: true, height: facts.heightFails, septic: facts.septic, condo: facts.condo };
+    return DOCUMENT_RULES.map(({ when, ...d }) => ({ ...d, needed: applies[when] }));
+  }
+  const known = conditionsFrom(kind, facts.answers);
+  if (facts.variance !== undefined) known.zoning_noncompliant = facts.variance;
+  return documentsOf(kind).map(({ when, ...d }) => ({ ...d, whenText: CONDITIONS[when], needed: known[when] }));
+}
+export const titlesOf = (kind: PermitKind): { id: string; name: string; titles: string[] }[] => (isBuilding(kind) ? documentsOf(kind) : DOCUMENT_RULES);
+export const ALL_DOCUMENT_IDS = [...DOCUMENT_RULES.map((d) => d.id), ...BUILDING_DOCUMENTS.map((d) => d.id)];
+export const documentName = (id: string | null) => DOCUMENT_RULES.find((d) => d.id === id)?.name ?? BUILDING_DOCUMENTS.find((d) => d.id === id)?.name ?? 'another document';
+/** A house or an addition is measured against the yards of the zone. Decks, suites and demolition are not. */
+export const zoningApplies = (kind: PermitKind) => kind === 'minor_variance' || kind === 'new_house' || kind === 'addition';
+
+export function rulesetOf(kind: PermitKind): Omit<typeof RULESET, 'sourceUrl'> & { sourceUrl: string } {
+  if (!isBuilding(kind)) return RULESET;
+  return {
+    id: `VAU-BP-${kind}`, version: '1.0', checkedOn: '2026-12-22',
+    label: `City of Vaughan, documents for a ${KIND_NAME[kind]}${zoningApplies(kind) ? ', and the R3 zone of By-law 001-2021' : ''}`,
+    source: 'By-law 168-2024 and the building permit pages of the City',
+    sourceUrl: 'https://www.vaughan.ca/sites/default/files/2024-10/168-2024.pdf',
+  };
+}

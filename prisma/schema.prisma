@@ -350,6 +350,8 @@ model PermitApplication {
   tenant        Tenant   @relation(fields: [tenantId], references: [id])
   /// Random, unguessable. The applicant's only key to the application.
   reference     String   @unique
+  /// minor_variance, or one of the building permits in permits/building.ts.
+  kind          String   @default("minor_variance")
   sample        Boolean  @default(false)
   applicantName String
   address       String
@@ -361,6 +363,12 @@ model PermitApplication {
   measurements  Json
   /// Numbers a clerk read on the plan. They win over the form and the files.
   confirmed     Json?
+  /// Answers about the property and the work: { question id: yes | no | unsure }.
+  answers       Json?
+  /// When every required document was there for the first time. The review time runs from here.
+  completeAt    DateTime?
+  /// Last day for the decision, YYYY-MM-DD.
+  dueOn         String?
   status        PermitStatus      @default(SUBMITTED)
   checkStatus   PermitCheckStatus @default(PENDING)
   /// Result of the completeness + zoning check (see permits/permit-check.ts).
@@ -392,6 +400,8 @@ model PermitFile {
   batch         String
   applicationId String?
   application   PermitApplication? @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  /// The kind of permit it was uploaded for: decides which document titles are looked for.
+  kind          String   @default("minor_variance")
   name          String
   mime          String
   size          Int
