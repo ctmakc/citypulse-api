@@ -1,5 +1,5 @@
 /**
- * Loads the case base: node dist/cases/load-cases.js < base.jsonl.gz
+ * Loads the case base: node dist/src/cases/load-cases.js < base.jsonl.gz
  * Each line is {"t":"source"|"decision"|"clause", ...}. Everything goes into a new
  * schema first and replaces the old one in a single transaction, so readers never see half a base.
  */

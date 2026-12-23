@@ -51,14 +51,18 @@ export interface Stats {
   range: [number, number];
   small: boolean;
   scope: string;
+  /** Where the counted decisions come from, most first. */
+  cities: { city: string; count: number }[];
   note: string | null;
 }
 
-export function toStats(rows: { outcome: Outcome }[], scope: string): Stats | null {
+export function toStats(rows: { outcome: Outcome; city?: string }[], scope: string): Stats | null {
   if (!rows.length) return null;
   const refused = rows.filter((r) => r.outcome === 'refused').length;
   const approved = rows.length - refused;
   const small = rows.length < SMALL_SAMPLE;
+  const perCity = new Map<string, number>();
+  for (const { city } of rows) if (city) perCity.set(city, (perCity.get(city) ?? 0) + 1);
   return {
     sample: rows.length,
     approved,
@@ -67,6 +71,7 @@ export function toStats(rows: { outcome: Outcome }[], scope: string): Stats | nu
     range: wilson(approved, rows.length),
     small,
     scope,
+    cities: [...perCity].map(([city, count]) => ({ city, count })).sort((a, b) => b.count - a.count),
     note: small ? `Only ${rows.length} decision${rows.length === 1 ? '' : 's'}: too few for a rate. Read the cases.` : null,
   };
 }

@@ -135,7 +135,7 @@ export class CasesService {
     const what = houses ? 'houses' : 'other buildings';
     const counted = rows.filter(countable);
     const near = windowRows(counted, v.departure);
-    const scope = `${label}, ${near.from}-${near.to}% past the standard, ${what}, Ontario committees`;
+    const scope = `${label}, ${near.from}-${near.to}% past the standard, ${what}, committee decisions`;
     const home = dto.city ? near.rows.filter((r) => r.city.toLowerCase() === dto.city!.toLowerCase()) : [];
     const appealed = windowRows(rows.filter((r) => r.body !== 'CoA'), v.departure);
 
@@ -210,15 +210,15 @@ export class CasesService {
   private async workStats(text: string | undefined, houses: boolean) {
     const type = workType(text);
     if (!type) return null;
-    const rows = await this.read<{ outcome: 'approved' | 'approved_conditions' | 'refused'; n: number }>(
-      `SELECT outcome, count(*)::int AS n FROM kb.decision
+    const rows = await this.read<{ outcome: 'approved' | 'approved_conditions' | 'refused'; city: string; n: number }>(
+      `SELECT outcome, city, count(*)::int AS n FROM kb.decision
        WHERE work = $1 AND houses = $2 AND body = 'CoA' AND pick = 'random' AND outcome IN ('approved', 'approved_conditions', 'refused')
-       GROUP BY outcome`,
+       GROUP BY outcome, city`,
       type.key,
       houses,
     );
-    const list = rows.flatMap((r) => Array.from({ length: r.n }, () => ({ outcome: r.outcome })));
-    const stats = toStats(list, `${type.label}, all sizes of variance, Ontario committees in the base`);
+    const list = rows.flatMap((r) => Array.from({ length: r.n }, () => ({ outcome: r.outcome, city: r.city })));
+    const stats = toStats(list, `${type.label}, all sizes of variance, committee decisions`);
     return stats && { key: type.key, label: type.label, ...stats };
   }
 

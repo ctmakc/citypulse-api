@@ -34,7 +34,7 @@ describe('CasesService', () => {
     ];
     const [v] = (await setup(rows).service.similar(ask)).variances;
     expect(v.departurePct).toBe(20);
-    expect(v.stats).toMatchObject({ sample: 24, refused: 0, small: false });
+    expect(v.stats).toMatchObject({ sample: 24, refused: 0, small: false, cities: [{ city: 'Vaughan', count: 24 }] });
     expect(v.cases).toHaveLength(6);
     expect(v.cases[0].url).toMatch(/^https:/);
     expect(v.cases[0].why).toContain('same zone R3');
