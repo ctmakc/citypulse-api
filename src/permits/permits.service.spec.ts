@@ -2,12 +2,13 @@ import { ConflictException, NotFoundException } from '@nestjs/common';
 import { AiLimitError, AiUnavailableError, type AiService } from '../ai/ai.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import { MeasurementsDto } from './dto/permit.dto';
+import type { PermitFilesService } from './files/permit-files.service';
 import { PermitsService } from './permits.service';
 
 const APP = {
   id: 'p-1', tenantId: 't-1', reference: 'MV-AAAA-BBBB-CCCC', status: 'SUBMITTED', checkStatus: 'PENDING',
   applicantName: 'Pat Example', address: '1 Test St', proposal: 'The addition leaves 4.8 m to the rear lot line.',
-  documents: [], septic: false, condo: false, measurements: {}, events: [],
+  documents: [], septic: false, condo: false, measurements: {}, events: [], files: [],
 };
 
 function setup() {
@@ -21,8 +22,9 @@ function setup() {
     },
   };
   const ai = { completeJson: jest.fn() };
-  const service = new PermitsService(prisma as unknown as PrismaService, ai as unknown as AiService);
-  return { prisma, ai, service };
+  const files = { attach: jest.fn().mockResolvedValue(0), forCheck: jest.fn().mockResolvedValue([]), sort: jest.fn(), retry: jest.fn() };
+  const service = new PermitsService(prisma as unknown as PrismaService, ai as unknown as AiService, files as unknown as PermitFilesService);
+  return { prisma, ai, files, service };
 }
 
 describe('PermitsService', () => {
@@ -136,5 +138,24 @@ describe('PermitsService', () => {
     expect(data.checkStatus).toBe(expected);
     expect(data.check.rules[0]).toMatchObject({ result: 'fail', valueFrom: 'form' });
     expect(data.check.model).toBeNull();
+  });
+
+  it('compares again with the number a clerk confirmed, without asking the model', async () => {
+    const { prisma, ai, files, service } = setup();
+    const app = { ...APP, checkStatus: 'DONE', confirmed: null, check: { model: 'm', summary: 's', read: { rearYardM: { value: 4.8, quote: 'leaves 4.8 m' } } } };
+    prisma.permitApplication.findFirst.mockResolvedValue(app);
+    await service.confirm('t-1', 'p-1', 'u-1', { files: [{ id: 'f-1', docId: 'D-08' }], measurements: { rearYardM: 6.2 } });
+    expect(ai.completeJson).not.toHaveBeenCalled();
+    expect(files.sort).toHaveBeenCalledWith('t-1', 'p-1', 'f-1', 'D-08');
+    expect(saved(prisma).confirmed).toEqual({ rearYardM: 6.2 });
+    expect(saved(prisma).check.rules[0]).toMatchObject({ result: 'pass', valueFrom: 'staff', proposed: '6.2 m' });
+  });
+
+  it('does not touch an application of another city or a decided one', async () => {
+    const { prisma, files, service } = setup();
+    prisma.permitApplication.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ ...APP, status: 'APPROVED' });
+    await expect(service.confirm('t-2', 'p-1', 'u-1', {})).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.confirm('t-1', 'p-1', 'u-1', {})).rejects.toBeInstanceOf(ConflictException);
+    expect(files.sort).not.toHaveBeenCalled();
   });
 });

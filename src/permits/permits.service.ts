@@ -9,10 +9,12 @@ import { AiLimitError, AiService } from '../ai/ai.service';
 import { publicCode } from '../common/codes';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertOpenTenant } from '../tenants/open-tenant';
-import { CreatePermitDto, DecisionDto, RespondDto } from './dto/permit.dto';
+import { ConfirmDto, CreatePermitDto, DecisionDto, RespondDto } from './dto/permit.dto';
+import { FILE_FIELDS, PermitFilesService, publicFile } from './files/permit-files.service';
 import {
   runCheck,
   type CheckInput,
+  type CheckResult,
   type Values,
 } from './permit-check';
 import { EXTRACTION_PROMPT, assignNumbers, doubtSkipped, findNumbers, readingTask, skippedNumbers } from './read-numbers';
@@ -33,6 +35,7 @@ export class PermitsService {
   constructor(
     private prisma: PrismaService,
     private ai: AiService,
+    private files: PermitFilesService,
   ) {}
 
   // ── Applicant (public) ────────────────────────────────────────────────
@@ -53,6 +56,7 @@ export class PermitsService {
         events: { create: { type: 'SUBMITTED', actor: 'Applicant' } },
       },
     });
+    await this.files.attach(app, dto.batch, dto.files);
     this.startCheck(app);
     return { reference: app.reference, status: app.status };
   }
@@ -61,7 +65,7 @@ export class PermitsService {
   async track(reference: string) {
     const app = await this.prisma.permitApplication.findUnique({
       where: { reference: reference.trim().toUpperCase() },
-      include: { events: { orderBy: { createdAt: 'asc' } } },
+      include: { events: { orderBy: { createdAt: 'asc' } }, files: { select: FILE_FIELDS, orderBy: { createdAt: 'asc' } } },
     });
     if (!app) throw new NotFoundException('No application with this reference number');
     return {
@@ -75,6 +79,7 @@ export class PermitsService {
       decidedAt: app.decidedAt,
       createdAt: app.createdAt,
       updatedAt: app.updatedAt,
+      files: app.files.map(publicFile),
       events: app.events.map((e) => ({
         type: e.type,
         actor: e.actor,
@@ -102,8 +107,9 @@ export class PermitsService {
     if (!changed.count) {
       throw new ConflictException('The city has not asked for more information on this application');
     }
+    const sent = await this.files.attach(app, dto.batch, dto.files);
     await this.prisma.permitEvent.create({
-      data: { applicationId: app.id, type: 'RESPONDED', actor: 'Applicant', note: dto.message },
+      data: { applicationId: app.id, type: 'RESPONDED', actor: 'Applicant', note: dto.message + (sent ? `\nFiles sent: ${sent}` : '') },
     });
     this.startCheck(await this.prisma.permitApplication.findUniqueOrThrow({ where: { id: app.id } }));
     return this.track(app.reference);
@@ -137,10 +143,10 @@ export class PermitsService {
   async get(tenantId: string, id: string) {
     const app = await this.prisma.permitApplication.findFirst({
       where: { id, tenantId },
-      include: { events: { orderBy: { createdAt: 'asc' } } },
+      include: { events: { orderBy: { createdAt: 'asc' } }, files: { select: FILE_FIELDS, orderBy: { createdAt: 'asc' } } },
     });
     if (!app) throw new NotFoundException('Application not found');
-    return app;
+    return { ...app, files: app.files.map((f) => ({ ...publicFile(f), mime: f.mime })) };
   }
 
   async decide(tenantId: string, id: string, userId: string, dto: DecisionDto) {
@@ -172,8 +178,44 @@ export class PermitsService {
       where: { id },
       data: { checkStatus: 'PENDING' },
     });
+    await this.files.retry(id);
     this.startCheck(updated);
     return this.get(tenantId, id);
+  }
+
+  /** A clerk says what a file is or which number is right. Plain code compares again; no model is asked. */
+  async confirm(tenantId: string, id: string, userId: string, dto: ConfirmDto) {
+    const app = await this.prisma.permitApplication.findFirst({ where: { id, tenantId } });
+    if (!app) throw new NotFoundException('Application not found');
+    if (FINAL.includes(app.status)) throw new ConflictException('A decision has already been made');
+    if (app.checkStatus === 'PENDING') throw new ConflictException('The check is still running');
+    for (const f of dto.files ?? []) await this.files.sort(tenantId, id, f.id, f.docId ?? null);
+    const numbers = stated(dto.measurements);
+    const confirmed = { ...(app.confirmed as object | null), ...numbers };
+    const before = app.check as unknown as CheckResult | null;
+    const input = { ...this.inputOf(app), confirmed, files: await this.files.forCheck(id) };
+    const check = runCheck(input, before?.read ?? {}, { model: before?.model ?? null, summary: before?.summary ?? null });
+    await this.prisma.permitApplication.update({ where: { id }, data: { confirmed: asJson(confirmed), check: asJson(check) } });
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    const settled = [
+      ...(dto.files?.length ? [`files looked at: ${dto.files.length}`] : []),
+      ...check.rules.filter((r) => r.key in numbers).map((r) => `${r.rule.toLowerCase()}: ${r.proposed}`),
+    ];
+    if (settled.length) {
+      await this.prisma.permitEvent.create({ data: { applicationId: id, type: 'CONFIRMED', actor: user?.name ?? 'City staff', note: settled.join('\n') } });
+    }
+    return this.get(tenantId, id);
+  }
+
+  private inputOf(app: PermitApplication): CheckInput {
+    return {
+      documents: app.documents,
+      septic: app.septic,
+      condo: app.condo,
+      measurements: app.measurements as Values,
+      confirmed: (app.confirmed as Values | null) ?? {},
+      proposal: app.proposal,
+    };
   }
 
   // ── Check ─────────────────────────────────────────────────────────────
@@ -186,13 +228,7 @@ export class PermitsService {
   }
 
   async check(app: PermitApplication): Promise<void> {
-    const input: CheckInput = {
-      documents: app.documents,
-      septic: app.septic,
-      condo: app.condo,
-      measurements: app.measurements as Values,
-      proposal: app.proposal,
-    };
+    const input: CheckInput = { ...this.inputOf(app), files: await this.files.forCheck(app.id) };
     let status: 'DONE' | 'UNAVAILABLE' | 'LIMIT' = 'DONE';
     let result = runCheck(input);
     try {

@@ -60,6 +60,8 @@ export const ZONING_RULES: ZoningRule[] = [
 export interface DocumentRule {
   id: string;
   name: string;
+  /** What the document is called on its own pages. */
+  titles: string[];
   basis: string;
   sourceUrl: string;
   when: 'always' | 'height' | 'septic' | 'condo';
@@ -68,15 +70,15 @@ export interface DocumentRule {
 
 const ALWAYS = 'Required for every application';
 export const DOCUMENT_RULES: DocumentRule[] = [
-  { id: 'D-01', name: 'Variance Chart', basis: 'Vaughan MV Required Documentation', sourceUrl: MV_DOCS, when: 'always', whenText: ALWAYS },
-  { id: 'D-02', name: 'Structure Size Chart', basis: 'Vaughan MV Required Documentation', sourceUrl: MV_DOCS, when: 'always', whenText: ALWAYS },
-  { id: 'D-03', name: 'Structure Setback Chart', basis: 'Vaughan MV Required Documentation', sourceUrl: MV_DOCS, when: 'always', whenText: ALWAYS },
-  { id: 'D-04', name: 'Authorization Form (all registered owners)', basis: 'Vaughan MV Required Documentation', sourceUrl: MV_DOCS, when: 'always', whenText: ALWAYS },
-  { id: 'D-05', name: 'Permission to Enter & Acknowledgement of Public Information', basis: 'Vaughan MV Required Documentation', sourceUrl: MV_DOCS, when: 'always', whenText: ALWAYS },
-  { id: 'D-06', name: 'Sworn Declaration Form', basis: 'Vaughan MV Required Documentation · O. Reg. 200/96', sourceUrl: MV_DOCS, when: 'always', whenText: ALWAYS },
-  { id: 'D-07', name: 'Tree Declaration Form', basis: 'Vaughan MV Required Documentation', sourceUrl: MV_DOCS, when: 'always', whenText: 'Required for every application, even with no trees on site' },
-  { id: 'D-08', name: 'Site Plan (metric, variances circled)', basis: 'Vaughan MV Site Plan Requirements · O. Reg. 200/96', sourceUrl: MV_PLAN, when: 'always', whenText: ALWAYS },
-  { id: 'D-09', name: 'Elevation drawing', basis: 'Vaughan MV Site Plan Requirements', sourceUrl: MV_PLAN, when: 'height', whenText: 'Only when a height variance is needed' },
-  { id: 'D-10', name: 'Septic Form', basis: 'Vaughan MV Required Documentation', sourceUrl: MV_DOCS, when: 'septic', whenText: 'Only for a lot on a private septic system' },
-  { id: 'D-11', name: 'Condominium Corporation authorization letter', basis: 'Vaughan MV Required Documentation', sourceUrl: MV_DOCS, when: 'condo', whenText: 'Only for condominium property' },
+  { id: 'D-01', name: 'Variance Chart', titles: ['variance chart'], basis: 'Vaughan MV Required Documentation', sourceUrl: MV_DOCS, when: 'always', whenText: ALWAYS },
+  { id: 'D-02', name: 'Structure Size Chart', titles: ['structure size chart'], basis: 'Vaughan MV Required Documentation', sourceUrl: MV_DOCS, when: 'always', whenText: ALWAYS },
+  { id: 'D-03', name: 'Structure Setback Chart', titles: ['structure setback chart', 'setback chart'], basis: 'Vaughan MV Required Documentation', sourceUrl: MV_DOCS, when: 'always', whenText: ALWAYS },
+  { id: 'D-04', name: 'Authorization Form (all registered owners)', titles: ['authorization form', 'authorization of owner', 'owner authorization'], basis: 'Vaughan MV Required Documentation', sourceUrl: MV_DOCS, when: 'always', whenText: ALWAYS },
+  { id: 'D-05', name: 'Permission to Enter & Acknowledgement of Public Information', titles: ['permission to enter'], basis: 'Vaughan MV Required Documentation', sourceUrl: MV_DOCS, when: 'always', whenText: ALWAYS },
+  { id: 'D-06', name: 'Sworn Declaration Form', titles: ['sworn declaration'], basis: 'Vaughan MV Required Documentation · O. Reg. 200/96', sourceUrl: MV_DOCS, when: 'always', whenText: ALWAYS },
+  { id: 'D-07', name: 'Tree Declaration Form', titles: ['tree declaration'], basis: 'Vaughan MV Required Documentation', sourceUrl: MV_DOCS, when: 'always', whenText: 'Required for every application, even with no trees on site' },
+  { id: 'D-08', name: 'Site Plan (metric, variances circled)', titles: ['site plan'], basis: 'Vaughan MV Site Plan Requirements · O. Reg. 200/96', sourceUrl: MV_PLAN, when: 'always', whenText: ALWAYS },
+  { id: 'D-09', name: 'Elevation drawing', titles: ['elevation', 'elevations', 'front elevation', 'rear elevation', 'elevation drawing'], basis: 'Vaughan MV Site Plan Requirements', sourceUrl: MV_PLAN, when: 'height', whenText: 'Only when a height variance is needed' },
+  { id: 'D-10', name: 'Septic Form', titles: ['septic form', 'septic system'], basis: 'Vaughan MV Required Documentation', sourceUrl: MV_DOCS, when: 'septic', whenText: 'Only for a lot on a private septic system' },
+  { id: 'D-11', name: 'Condominium Corporation authorization letter', titles: ['condominium corporation'], basis: 'Vaughan MV Required Documentation', sourceUrl: MV_DOCS, when: 'condo', whenText: 'Only for condominium property' },
 ];
