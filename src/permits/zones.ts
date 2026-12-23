@@ -2,7 +2,7 @@
  * The residential zones of City of Vaughan By-law 001-2021, as consolidated on 24 February 2026.
  * Only numbers, clause numbers and page numbers come from the by-law. Every explanation is in our
  * own words: the City does not allow its text to be stored.
- * Each number was compared by eye with tables 7-3, 7-4, 7-5, 7-7 and 7-8 on 22 December 2026.
+ * Each number was compared by eye with tables 6-2, 7-3, 7-4, 7-5, 7-7 and 7-8 and section 4.19.1 on 22 December 2026.
  */
 export const HOUSES = ['detached', 'semi', 'street_townhouse', 'block_townhouse', 'multi_unit'] as const;
 export type House = (typeof HOUSES)[number];
@@ -23,7 +23,7 @@ export const LOT_QUESTION_TEXT: Record<LotQuestion | 'exception', string> = {
   path: 'Does the side of the lot touch a walkway, a greenway or a stormwater pond?',
   transit: 'Is the lot in a Protected Major Transit Station Area?',
   private_road: 'Does the townhouse stand on a private road?',
-  next_to_houses: 'Does the lot touch a zone of houses or townhouses?',
+  next_to_houses: 'Does the lot touch a residential zone other than RM1 and RM2?',
   exception: 'Does the zoning map show the letters EN or a number in brackets after the zone?',
 };
 
@@ -127,8 +127,8 @@ export function limitsOf(lot: Lot, known: Known = {}): { row: Row; limits: Limit
   }
   if (row.house === 'semi') (side.relaxed ??= []).push({ limit: 0, exactly: true, why: 'No yard is needed where the two halves share a wall. A person checks the other side.' });
   if (row.zone === 'RM1' || row.zone === 'RM2') {
-    if (said('next_to_houses') === 'yes') Object.assign(side, { limit: 7.5, note: 'The larger yard next to a zone of houses.' });
-    else if (said('next_to_houses') !== 'no') side.strict = [{ limit: 7.5, why: 'Next to a zone of houses the by-law asks for 7.5 m. A person checks the lot.' }];
+    if (said('next_to_houses') === 'yes') Object.assign(side, { limit: 7.5, note: 'The larger yard next to another residential zone.' });
+    else if (said('next_to_houses') !== 'no') side.strict = [{ limit: 7.5, why: 'Next to another residential zone the by-law asks for 7.5 m. A person checks the lot.' }];
   }
 
   const front: Limit = { limit: row.front, ...(garage ? { note: garage } : {}) };
