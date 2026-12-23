@@ -61,8 +61,9 @@ export class AiService {
     }
   }
 
-  async completeJson(system: string, user: string): Promise<AiJson> {
-    const providers = PROVIDERS.filter((p) => process.env[p.keyEnv]);
+  /** `last` moves one provider to the end: a second question goes to another model first. */
+  async completeJson(system: string, user: string, last?: string): Promise<AiJson> {
+    const providers = PROVIDERS.filter((p) => process.env[p.keyEnv]).sort((a, b) => Number(a.name === last) - Number(b.name === last));
     if (!providers.length) throw new AiUnavailableError('No model key configured');
     await this.takeQuota();
 

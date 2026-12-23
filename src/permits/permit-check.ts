@@ -72,7 +72,7 @@ export function runCheck(
       required,
       quote: read?.quote ?? null,
     };
-    if (typed !== undefined && read && !read.approximate && Math.abs(typed - read.value) > (read.original ? 0.02 : 0.001)) {
+    if (typed !== undefined && read && !read.approximate && !read.unsure && Math.abs(typed - read.value) > (read.original ? 0.02 : 0.001)) {
       return {
         ...base,
         proposed: `form ${show(typed, r.unit)}, text ${show(read.value, r.unit)}${read.original ? ` (${read.original})` : ''}`,
@@ -93,13 +93,15 @@ export function runCheck(
           : 'The form has no number for this, and the description was not read. A person confirms it on the site plan.',
       };
     }
-    if (typed === undefined && read?.approximate) {
+    if (typed === undefined && (read?.approximate || read?.unsure)) {
       return {
         ...base,
-        proposed: `${show(value, r.unit)}, not exact`,
+        proposed: `${show(value, r.unit)}, ${read.approximate ? 'not exact' : 'to confirm'}`,
         result: 'review' as const,
         valueFrom: 'text' as const,
-        explanation: 'The description does not give an exact number. A person confirms it on the site plan.',
+        explanation: read.approximate
+          ? 'The description does not give an exact number. A person confirms it on the site plan.'
+          : 'Another number in the description could not be read. A person confirms this one on the site plan.',
       };
     }
     const ok = r.kind === 'min' ? value >= r.limit : value <= r.limit;
