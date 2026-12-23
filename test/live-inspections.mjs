@@ -40,6 +40,7 @@ try {
   const two = await Promise.all([0, 1].map(() => ask(deck.ref, { stage: 'footing', day: open.stages[0].choose[0] })));
   assert.deepEqual(two.map((x) => x.status).sort(), [200, 409]); ok('a holiday is refused, two clicks make one request');
 
+  assert.deepEqual((await row(deck.ref)).inspections, [{ status: 'REQUESTED', day: null }]); ok('the queue shows the request');
   const one = (await call('GET', `/permits/${deck.id}`, null, T)).json.inspections[0]; assert.equal(one.dueOn, open.stages[0].choose[1]);
   assert.equal((await staff(`${deck.id}/inspections/${one.id}/result`, { marks: ['yes', 'yes', 'yes'] })).status, 409);
   const plan = { day: one.askedFor, slot: 'morning', inspector: 'Test Inspector' };
