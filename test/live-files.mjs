@@ -51,7 +51,7 @@ try {
   const [plan, scan, broken] = up.map((u) => files.find((f) => f.id === u.json.id));
   const num = (f) => Object.fromEntries(f.numbers.map((x) => [x.key, x.value]));
   assert.equal(plan.docId, 'D-08'); assert.equal(plan.doubt, null);
-  assert.deepEqual(num(plan), { rearYardM: 4.8, sideYardM: 1.25, lotCoveragePct: 43.9, heightM: 8.6, parkingSpaces: 2 }); assert.ok(plan.numbers.every((x) => x.sure));
+  assert.deepEqual(num(plan), { rearYardM: 4.8, sideYardM: 1.25, lotCoveragePct: 43.9, heightM: 8.6, parkingSpaces: 2 }); assert.ok(plan.numbers.every((x) => x.sure), `values are right, waiting for a person: ${plan.numbers.filter((x) => !x.sure).map((x) => x.key)} (${plan.model ?? "model unknown"})`);
   ok(`a drawing is recognised and read in ${((Date.now() - t) / 1000).toFixed(1)} s: ${JSON.stringify(num(plan))}`);
   assert.equal(scan.docId, 'D-08', JSON.stringify(scan)); assert.equal(num(scan).rearYardM, 4.8); assert.ok(scan.numbers.every((x) => !x.sure));
   ok(`a scan is read from the picture and left to a person: ${JSON.stringify(num(scan))}`);
