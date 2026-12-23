@@ -1,0 +1,258 @@
+import { Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { CONDITION_THEMES, KINDS, MAX_KINDS, REFUSAL_THEMES, SETBACKS, workType, type Kind } from './case-kinds';
+import {
+  bySize,
+  countable,
+  countThemes,
+  departurePct,
+  score,
+  toStats,
+  whyClose,
+  windowRows,
+  type Asked,
+  type CandidateRow,
+} from './cases.logic';
+import { failedStandards } from './from-check';
+import type { AskedVarianceDto, SimilarDto } from './dto/similar.dto';
+
+const CLOSE = 6;
+const REFUSED = 4;
+/** Conditions and refusal grounds are counted over this many of the closest decisions. */
+const NEIGHBOURS = 60;
+
+interface FullRow {
+  id: string;
+  city: string;
+  body: string;
+  file_no: string | null;
+  address: string | null;
+  zone: string | null;
+  date: string | null;
+  summary: string | null;
+  outcome: string;
+  outcome_text: string | null;
+  conditions: string[];
+  tests: Record<string, string> | null;
+  reasons: string | null;
+  url: string;
+  url_kind: string;
+}
+
+export interface LawClause {
+  id: string;
+  doc: string;
+  clause: string;
+  title: string | null;
+  text: string;
+  edition: string | null;
+  url: string;
+}
+
+@Injectable()
+export class CasesService {
+  constructor(private prisma: PrismaService) {}
+
+  /** The base is loaded separately from the app: until then say so instead of failing with a 500. */
+  private async read<T>(sql: string, ...args: unknown[]): Promise<T[]> {
+    try {
+      return await this.prisma.$queryRawUnsafe<T[]>(sql, ...args);
+    } catch (err) {
+      if (/relation "kb\.|schema "kb"/.test((err as Error).message)) {
+        throw new ServiceUnavailableException('The case base is not loaded yet');
+      }
+      throw err;
+    }
+  }
+
+  async sources() {
+    const rows = await this.read<Record<string, unknown>>(
+      `SELECT s.key, s.title, s.license, s.license_url AS "licenseUrl", s.url, s.retrieved::text, s.records, s.note,
+              (SELECT count(DISTINCT v.decision_id)::int FROM kb.variance v JOIN kb.decision d ON d.id = v.decision_id WHERE d.source = s.key) AS "withNumbers"
+       FROM kb.source s ORDER BY s.records DESC`,
+    );
+    return { sources: rows, cases: rows.reduce((n, r) => n + Number(r.records), 0) };
+  }
+
+  async forPermit(tenantId: string, id: string) {
+    const app = await this.prisma.permitApplication.findFirst({ where: { id, tenantId } });
+    if (!app) throw new NotFoundException('Application not found');
+    const { city, zone, variances } = failedStandards(app.check);
+    return this.similar({ city, zone, building: 'house', work: app.proposal, variances });
+  }
+
+  async similar(dto: SimilarDto) {
+    const houses = dto.building !== 'other';
+    const [base] = await this.read<{ cases: number; numbers: number; as_of: string }>(
+      `SELECT (SELECT count(*)::int FROM kb.decision) AS cases,
+              (SELECT count(DISTINCT decision_id)::int FROM kb.variance) AS numbers,
+              (SELECT max(retrieved)::text FROM kb.source) AS as_of`,
+    );
+    const asked = dto.variances.map((v) => {
+      const rule = v.rule ?? (MAX_KINDS.includes(v.kind) ? 'max' : 'min');
+      return { ...v, rule, departure: departurePct(v.required, v.proposed, rule) ?? 0 };
+    });
+    const [variances, work, law, notes] = await Promise.all([
+      Promise.all(asked.map((v) => this.oneVariance(v, dto, houses))),
+      this.workStats(dto.work, houses),
+      this.law(asked.map((v) => v.kind), dto.city, dto.zone),
+      this.notes(asked),
+    ]);
+    return {
+      asOf: base.as_of,
+      base: { cases: base.cases, withNumbers: base.numbers },
+      variances,
+      work,
+      law,
+      notes,
+      decision: 'A person at the city decides. This is what happened in other files, not a prediction.',
+    };
+  }
+
+  private async oneVariance(
+    v: AskedVarianceDto & { rule: 'min' | 'max'; departure: number },
+    dto: SimilarDto,
+    houses: boolean,
+  ) {
+    const label = KINDS[v.kind];
+    const head = { kind: v.kind, label, required: v.required, proposed: v.proposed, rule: v.rule, departurePct: v.departure };
+    const empty = { stats: null, cityStats: null, bySize: [], cases: [], refused: [], appeals: null, usualConditions: [], refusalThemes: [] };
+    if (v.departure <= 0) return { ...head, ...empty, note: 'This number meets the standard: no variance is needed for it.' };
+
+    const rows = await this.read<CandidateRow>(
+      `SELECT DISTINCT ON (d.id) d.id, d.city, d.body, d.zone, d.building, d.houses, d.date::text, d.outcome, d.pick,
+              v.required, v.proposed, v.unit, v.departure, d.variance_count,
+              d.reasons IS NOT NULL AS has_reasons, cardinality(d.conditions) > 0 AS has_conditions
+       FROM kb.variance v JOIN kb.decision d ON d.id = v.decision_id
+       WHERE v.kind = $1 AND v.rule = $2 AND d.houses = $3 AND d.outcome IN ('approved', 'approved_conditions', 'refused')
+       ORDER BY d.id, v.departure DESC`,
+      v.kind,
+      v.rule,
+      houses,
+    );
+    if (!rows.length) return { ...head, ...empty, note: `The base has no decisions with numbers for this standard yet.` };
+
+    const what = houses ? 'houses' : 'other buildings';
+    const counted = rows.filter(countable);
+    const near = windowRows(counted, v.departure);
+    const scope = `${label}, ${near.from}-${near.to}% past the standard, ${what}, committee decisions`;
+    const home = dto.city ? near.rows.filter((r) => r.city.toLowerCase() === dto.city!.toLowerCase()) : [];
+    const appealed = windowRows(rows.filter((r) => r.body !== 'CoA'), v.departure);
+
+    const question: Asked = { city: dto.city, zone: dto.zone, required: v.required, departure: v.departure };
+    const ranked = rows.map((r) => ({ r, s: score(r, question) })).sort((a, b) => b.s - a.s).map((x) => x.r);
+    const close = ranked.slice(0, CLOSE);
+    const shown = new Set(close.map((r) => r.id));
+    const refused = ranked.filter((r) => r.outcome === 'refused' && !shown.has(r.id)).slice(0, REFUSED);
+    const approvedNear = ranked.filter((r) => r.outcome !== 'refused' && r.has_conditions).slice(0, NEIGHBOURS);
+    const refusedNear = ranked.filter((r) => r.outcome === 'refused' && r.has_reasons).slice(0, NEIGHBOURS);
+    const full = await this.full([...close, ...refused, ...approvedNear, ...refusedNear].map((r) => r.id));
+
+    const view = (r: CandidateRow) => {
+      const f = full.get(r.id)!;
+      return {
+        id: f.id,
+        city: f.city,
+        body: f.body,
+        fileNo: f.file_no,
+        address: f.address,
+        zone: f.zone,
+        date: f.date,
+        summary: f.summary,
+        required: r.required,
+        proposed: r.proposed,
+        unit: r.unit,
+        departurePct: r.departure,
+        otherVariances: r.variance_count - 1,
+        outcome: f.outcome,
+        outcomeText: f.outcome_text,
+        reasons: f.reasons,
+        tests: f.tests,
+        conditions: f.conditions.slice(0, 8),
+        url: f.url,
+        urlKind: f.url_kind,
+        why: whyClose(r, question, label),
+      };
+    };
+    const texts = (list: CandidateRow[], pick: (f: FullRow) => string[]) =>
+      list.map((r) => full.get(r.id)!).map((f) => ({ id: f.id, url: f.url, texts: pick(f) }));
+
+    const stats = toStats(near.rows, scope);
+    return {
+      ...head,
+      stats,
+      cityStats: home.length ? toStats(home, `${dto.city}, ${near.from}-${near.to}% past the standard`) : null,
+      bySize: bySize(counted),
+      appeals: toStats(appealed.rows, `Appeals, ${appealed.from}-${appealed.to}% past the standard: contested files only`),
+      cases: close.map(view),
+      refused: refused.map(view),
+      usualConditions: countThemes(CONDITION_THEMES, texts(approvedNear, (f) => f.conditions)).slice(0, 6),
+      refusalThemes: countThemes(REFUSAL_THEMES, texts(refusedNear, (f) => [f.reasons ?? ''])).slice(0, 6),
+      note:
+        stats?.note ??
+        (stats
+          ? 'An outcome covers the whole file, with every variance in it. A high share does not decide this file.'
+          : 'No committee decision this close in size. Read the cases below.'),
+    };
+  }
+
+  private async full(ids: string[]): Promise<Map<string, FullRow>> {
+    if (!ids.length) return new Map();
+    const rows = await this.read<FullRow>(
+      `SELECT id, city, body, file_no, address, zone, date::text, summary, outcome, outcome_text, conditions, tests, reasons, url, url_kind
+       FROM kb.decision WHERE id = ANY($1::text[])`,
+      [...new Set(ids)],
+    );
+    return new Map(rows.map((r) => [r.id, r]));
+  }
+
+  /** How files with the same kind of work ended, whatever numbers they asked for. */
+  private async workStats(text: string | undefined, houses: boolean) {
+    const type = workType(text);
+    if (!type) return null;
+    const rows = await this.read<{ outcome: 'approved' | 'approved_conditions' | 'refused'; city: string; n: number }>(
+      `SELECT outcome, city, count(*)::int AS n FROM kb.decision
+       WHERE work = $1 AND houses = $2 AND body = 'CoA' AND pick = 'random' AND outcome IN ('approved', 'approved_conditions', 'refused')
+       GROUP BY outcome, city`,
+      type.key,
+      houses,
+    );
+    const list = rows.flatMap((r) => Array.from({ length: r.n }, () => ({ outcome: r.outcome, city: r.city })));
+    const stats = toStats(list, `${type.label}, all sizes of variance, committee decisions`);
+    return stats && { key: type.key, label: type.label, ...stats };
+  }
+
+  private async law(kinds: Kind[], city?: string, zone?: string): Promise<LawClause[]> {
+    const vaughan = !city || city.toLowerCase() === 'vaughan';
+    const rows = await this.read<LawClause & { doc_key: string; topics: string[] }>(
+      `SELECT id, doc, doc_key, clause, title, left(text, 1500) AS text, topics, edition, url FROM kb.clause
+       WHERE topics && $1::text[] AND ($2 OR doc_key NOT LIKE 'vaughan%') ORDER BY doc_key, id`,
+      ['minor_variance_tests', ...kinds],
+      vaughan,
+    );
+    const rank = (c: { topics: string[]; clause: string }) =>
+      (c.topics.includes('minor_variance_tests') ? 0 : 2) - (zone && c.topics.includes(`zone:${zone.toUpperCase()}`) ? 1 : 0);
+    return rows
+      .filter((c) => {
+        const zones = c.topics.filter((t) => t.startsWith('zone:'));
+        return !zones.length || (zone ? zones.includes(`zone:${zone.toUpperCase()}`) : false);
+      })
+      .sort((a, b) => rank(a) - rank(b))
+      .slice(0, 8)
+      .map((c) => ({ id: c.id, doc: c.doc, clause: c.clause, title: c.title, text: c.text, edition: c.edition, url: c.url }));
+  }
+
+  /** Points a clerk would want to hear before reading the cases. Each one quotes a clause that is in the base. */
+  private async notes(asked: { kind: Kind; departure: number }[]) {
+    const small = asked.filter((v) => SETBACKS.includes(v.kind) && v.departure > 0 && v.departure <= 10);
+    if (!small.length) return [];
+    const rows = await this.read<LawClause>(
+      `SELECT id, doc, clause, title, text, edition, url FROM kb.clause WHERE 'as_of_right_setback' = ANY(topics) ORDER BY id LIMIT 1`,
+    );
+    return rows.map((c) => ({
+      text: `${small.map((v) => KINDS[v.kind]).join(' and ')}: the shortfall is 10% or less. Check ${c.doc}, ${c.clause} first: the setback may be allowed without a variance.`,
+      clause: `${c.doc}, ${c.clause}`,
+      url: c.url,
+    }));
+  }
+}

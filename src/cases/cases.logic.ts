@@ -1,0 +1,165 @@
+import type { Theme } from './case-kinds';
+
+export type Outcome = 'approved' | 'approved_conditions' | 'refused';
+
+/** A past decision next to one of its variances, as the search reads it. */
+export interface CandidateRow {
+  id: string;
+  city: string;
+  body: string;
+  zone: string | null;
+  building: string | null;
+  houses: boolean;
+  date: string | null;
+  outcome: Outcome;
+  pick: string;
+  required: number;
+  proposed: number;
+  unit: string;
+  departure: number;
+  variance_count: number;
+  has_reasons: boolean;
+  has_conditions: boolean;
+}
+
+/** How far the request goes past the standard, in percent of the standard. Negative means it complies. */
+export function departurePct(required: number, proposed: number, rule: 'min' | 'max'): number | null {
+  if (!Number.isFinite(required) || !Number.isFinite(proposed) || required <= 0) return null;
+  const gap = rule === 'min' ? required - proposed : proposed - required;
+  return Math.round((gap / required) * 1000) / 10;
+}
+
+/** Wilson 95% interval, in percent: honest about small samples where a plain share is not. */
+export function wilson(hits: number, n: number): [number, number] {
+  if (!n) return [0, 100];
+  const z = 1.96;
+  const p = hits / n;
+  const d = 1 + (z * z) / n;
+  const mid = p + (z * z) / (2 * n);
+  const half = z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n));
+  return [Math.max(0, Math.round(((mid - half) / d) * 100)), Math.min(100, Math.round(((mid + half) / d) * 100))];
+}
+
+/** Below this many decisions a share is shown as "6 of 8", never as a headline percentage. */
+export const SMALL_SAMPLE = 20;
+
+export interface Stats {
+  sample: number;
+  approved: number;
+  refused: number;
+  approvalPct: number;
+  range: [number, number];
+  small: boolean;
+  scope: string;
+  /** Where the counted decisions come from, most first. */
+  cities: { city: string; count: number }[];
+  note: string | null;
+}
+
+export function toStats(rows: { outcome: Outcome; city?: string }[], scope: string): Stats | null {
+  if (!rows.length) return null;
+  const refused = rows.filter((r) => r.outcome === 'refused').length;
+  const approved = rows.length - refused;
+  const small = rows.length < SMALL_SAMPLE;
+  const perCity = new Map<string, number>();
+  for (const { city } of rows) if (city) perCity.set(city, (perCity.get(city) ?? 0) + 1);
+  return {
+    sample: rows.length,
+    approved,
+    refused,
+    approvalPct: Math.round((approved / rows.length) * 100),
+    range: wilson(approved, rows.length),
+    small,
+    scope,
+    cities: [...perCity].map(([city, count]) => ({ city, count })).sort((a, b) => b.count - a.count),
+    note: small ? `Only ${rows.length} decision${rows.length === 1 ? '' : 's'}: too few for a rate. Read the cases.` : null,
+  };
+}
+
+/**
+ * Decisions a share may be counted on: committee decisions taken without looking at the outcome.
+ * Appeals and refusals added on purpose would bend the share, so they appear only in the lists.
+ */
+export const countable = (r: { pick: string; body: string }) => r.pick === 'random' && r.body === 'CoA';
+
+/** Departures close to the asked one; widened step by step until there is something to count. */
+export function windowRows<T extends { departure: number }>(rows: T[], departure: number): { rows: T[]; from: number; to: number } {
+  let last = { rows: [] as T[], from: 0, to: 0 };
+  for (const [share, floor] of [[0.25, 5], [0.5, 10], [0.8, 20]] as const) {
+    const pad = Math.max(floor, departure * share);
+    const from = Math.max(0, Math.round(departure - pad));
+    const to = Math.round(departure + pad);
+    last = { rows: rows.filter((r) => r.departure >= from && r.departure <= to), from, to };
+    if (last.rows.length >= SMALL_SAMPLE) return last;
+  }
+  return last;
+}
+
+const BINS: [number, number | null][] = [[0, 10], [10, 20], [20, 30], [30, 50], [50, null]];
+
+/** Approval by size of the departure: shows whether size matters at all for this standard. */
+export function bySize(rows: { departure: number; outcome: Outcome }[]) {
+  return BINS.map(([from, to]) => {
+    const inBin = rows.filter((r) => r.departure > from && (to === null || r.departure <= to));
+    const approved = inBin.filter((r) => r.outcome !== 'refused').length;
+    return {
+      from,
+      to,
+      sample: inBin.length,
+      approved,
+      approvalPct: inBin.length >= SMALL_SAMPLE ? Math.round((approved / inBin.length) * 100) : null,
+    };
+  }).filter((b) => b.sample > 0);
+}
+
+export interface Asked {
+  city?: string;
+  zone?: string;
+  required: number;
+  departure: number;
+}
+
+const zoneRoot = (z: string) => z.toUpperCase().match(/^[A-Z]+\d?/)?.[0] ?? '';
+
+/** Higher is closer. Size first, then place, then how much the decision explains. */
+export function score(row: CandidateRow, asked: Asked, today = new Date()): number {
+  const size = 45 * Math.exp(-Math.abs(row.departure - asked.departure) / 12);
+  const standard = 8 * Math.exp((-3 * Math.abs(row.required - asked.required)) / asked.required);
+  const city = asked.city && row.city.toLowerCase() === asked.city.toLowerCase();
+  const zone = asked.zone && row.zone && zoneRoot(asked.zone) === zoneRoot(row.zone);
+  const years = row.date ? Math.max(0, (today.getTime() - Date.parse(row.date)) / 31_557_600_000) : 15;
+  return (
+    size +
+    standard +
+    (city ? 18 : 0) +
+    (zone ? (city ? 12 : 3) : 0) +
+    (row.has_reasons ? 7 : 0) +
+    (row.has_conditions ? 3 : 0) +
+    Math.max(0, 6 - years / 2) +
+    // With one variance the outcome is about that variance; with nine it is not.
+    8 / row.variance_count
+  );
+}
+
+export function whyClose(row: CandidateRow, asked: Asked, label: string): string {
+  const parts = [`${label.toLowerCase()} ${row.departure}% past the standard, yours is ${asked.departure}%`];
+  if (asked.city && row.city.toLowerCase() === asked.city.toLowerCase()) parts.push('same city');
+  if (asked.zone && row.zone && asked.zone.toUpperCase() === row.zone.toUpperCase() && parts.length > 1) parts.push(`same zone ${row.zone}`);
+  if (row.variance_count === 1) parts.push('the only variance in that file');
+  else parts.push(`one of ${row.variance_count} variances in that file`);
+  return parts.join(', ');
+}
+
+/** Counts how many texts mention each theme, with one real example per theme. */
+export function countThemes(themes: Theme[], items: { texts: string[]; url: string; id: string }[]) {
+  return themes
+    .map((t) => {
+      const hits = items.flatMap((i) => {
+        const text = i.texts.find((x) => t.re.test(x));
+        return text ? [{ text, url: i.url, id: i.id }] : [];
+      });
+      return { key: t.key, label: t.label, count: hits.length, of: items.length, example: hits[0]?.text.slice(0, 400) ?? '', url: hits[0]?.url ?? '' };
+    })
+    .filter((t) => t.count > 0)
+    .sort((a, b) => b.count - a.count);
+}

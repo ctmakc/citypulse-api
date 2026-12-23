@@ -1,0 +1,124 @@
+import { CONDITION_THEMES, REFUSAL_THEMES, workType } from './case-kinds';
+import { bySize, countable, countThemes, departurePct, score, toStats, wilson, windowRows, type CandidateRow, type Outcome } from './cases.logic';
+import { failedStandards } from './from-check';
+import { usable } from './load-cases';
+
+const row = (over: Partial<CandidateRow> = {}): CandidateRow => ({
+  id: 'x', city: 'Toronto', body: 'CoA', zone: 'RD', building: 'detached', houses: true, date: '2025-01-01', outcome: 'approved',
+  pick: 'random', required: 7.5, proposed: 6, unit: 'm', departure: 20, variance_count: 1, has_reasons: false, has_conditions: false, ...over,
+});
+const many = (n: number, departure: number, outcome: Outcome) => Array.from({ length: n }, () => ({ departure, outcome }));
+
+describe('departure from the standard', () => {
+  it('goes down for a minimum and up for a maximum', () => {
+    expect(departurePct(6, 4.8, 'min')).toBe(20);
+    expect(departurePct(50, 55, 'max')).toBe(10);
+    expect(departurePct(6, 7, 'min')).toBeLessThan(0);
+    expect(departurePct(0, 1, 'min')).toBeNull();
+  });
+
+  it('the loader drops numbers that are no variance or cannot be right', () => {
+    const v = { kind: 'rear_yard', required: 7.5, proposed: 6, unit: 'm', rule: 'min' as const };
+    expect(usable(v)?.departure).toBe(20);
+    expect(usable({ ...v, proposed: 9 })).toBeNull();
+    expect(usable({ ...v, proposed: null })).toBeNull();
+    expect(usable({ ...v, kind: 'roof_colour' })).toBeNull();
+    expect(usable({ kind: 'height', required: 9.5, proposed: 95, unit: 'm', rule: 'max' })).toBeNull();
+  });
+});
+
+describe('shares', () => {
+  it('marks a small sample and gives an honest interval', () => {
+    const s = toStats([...many(6, 20, 'approved'), ...many(2, 20, 'refused')], 'x')!;
+    expect(s).toMatchObject({ sample: 8, approved: 6, refused: 2, approvalPct: 75, small: true });
+    expect(s.note).toContain('Only 8 decisions');
+    expect(s.range[0]).toBeLessThan(45);
+    expect(toStats([], 'x')).toBeNull();
+    expect(wilson(90, 100)[0]).toBeGreaterThan(80);
+  });
+
+  it('never counts appeals or refusals that were added on purpose', () => {
+    expect(countable({ pick: 'random', body: 'CoA' })).toBe(true);
+    expect(countable({ pick: 'extra', body: 'CoA' })).toBe(false);
+    expect(countable({ pick: 'random', body: 'OLT' })).toBe(false);
+  });
+
+  it('starts with close sizes and widens only when there are too few', () => {
+    const rows = [...many(25, 21, 'approved'), ...many(40, 60, 'refused')];
+    expect(windowRows(rows, 20).rows).toHaveLength(25);
+    const wide = windowRows([...many(5, 21, 'approved'), ...many(30, 35, 'refused')], 20);
+    expect(wide.rows).toHaveLength(35);
+    expect(wide.to).toBeGreaterThanOrEqual(35);
+  });
+
+  it('gives no percentage for a thin size band', () => {
+    const bins = bySize([...many(30, 5, 'approved'), ...many(3, 80, 'refused')]);
+    expect(bins).toEqual([
+      { from: 0, to: 10, sample: 30, approved: 30, approvalPct: 100 },
+      { from: 50, to: null, sample: 3, approved: 0, approvalPct: null },
+    ]);
+  });
+});
+
+describe('ranking', () => {
+  const asked = { city: 'Vaughan', zone: 'R3', required: 6, departure: 20 };
+  it('puts the same city and zone with the same size first, and a far size last', () => {
+    const now = new Date('2026-12-23');
+    const home = score(row({ city: 'Vaughan', zone: 'R3', required: 6 }), asked, now);
+    const away = score(row(), asked, now);
+    const far = score(row({ departure: 80 }), asked, now);
+    expect(home).toBeGreaterThan(away);
+    expect(away).toBeGreaterThan(far);
+  });
+  it('prefers a file about this one variance over a file with nine', () => {
+    expect(score(row(), asked)).toBeGreaterThan(score(row({ variance_count: 9 }), asked));
+  });
+});
+
+describe('themes', () => {
+  it('counts files, not mentions, and keeps an example with its link', () => {
+    const got = countThemes(CONDITION_THEMES, [
+      { id: '1', url: 'https://a', texts: ['That a tree permit be obtained.', 'Tree protection fencing.'] },
+      { id: '2', url: 'https://b', texts: ['No condition of note.'] },
+    ]);
+    expect(got.find((t) => t.key === 'trees')).toMatchObject({ count: 1, of: 2, url: 'https://a' });
+  });
+  it('reads refusal grounds only where they are denied', () => {
+    const keys = (t: string) => REFUSAL_THEMES.filter((x) => x.re.test(t)).map((x) => x.key);
+    expect(keys('In the opinion of the Committee, the variances are not minor.')).toContain('minor');
+    expect(keys('The general intent and purpose of the Zoning By-law is not maintained.')).toContain('zbl');
+    expect(keys('The variance is minor in nature.')).toEqual([]);
+  });
+  it('names the work in the words of the description', () => {
+    expect(workType('To construct a rear two-storey addition')?.key).toBe('rear_addition');
+    expect(workType('To legalize and maintain the rear deck')?.key).toBe('legalize');
+    expect(workType('Change of colour')).toBeNull();
+  });
+});
+
+describe('question from a stored check', () => {
+  const rule = (rule: string, result: string, required: string, proposed: string) => ({ rule, result, required, proposed });
+  it('takes only failed standards, by name', () => {
+    expect(
+      failedStandards({
+        ruleset: { label: 'City of Vaughan By-law 001-2021, R3 zone, minor variance' },
+        rules: [
+          rule('Minimum rear yard', 'fail', 'at least 6 m', '4.8 m (15 ft 9 in)'),
+          rule('Maximum lot coverage', 'fail', 'at most 50%', '55%'),
+          rule('Front yard landscaping (lot frontage 12 m or more)', 'fail', 'at least 50%', '40%'),
+          rule('Maximum height', 'pass', 'at most 9.5 m', '9 m'),
+          rule('Minimum interior side yard', 'review', 'at least 1.2 m', 'not stated'),
+        ],
+      }),
+    ).toEqual({
+      city: 'Vaughan',
+      zone: 'R3',
+      variances: [
+        { kind: 'rear_yard', required: 6, proposed: 4.8, rule: 'min' },
+        { kind: 'lot_coverage', required: 50, proposed: 55, rule: 'max' },
+        { kind: 'landscaping', required: 50, proposed: 40, rule: 'min' },
+      ],
+    });
+  });
+  it('is empty before the check has run', () => expect(failedStandards(null).variances).toEqual([]));
+});
