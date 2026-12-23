@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { standOnly } from './live-model.mjs';
 const API = process.argv[2] ?? 'http://localhost:3096/api/v1';
+standOnly(API);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const bytes = (n) => readFileSync(new URL(`./files/${n}`, import.meta.url));
 let n = 0;

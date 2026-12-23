@@ -1,6 +1,8 @@
 // Zones on a live server: node test/live-zones.mjs <base>/api/v1. Works in its own demo city and deletes it.
 import assert from 'node:assert/strict';
+import { standOnly } from './live-model.mjs';
 const B = process.argv[2] ?? 'http://localhost:4000/api/v1';
+standOnly(B);
 let n = 0; const ok = (t) => console.log(`ok ${++n} - ${t}`);
 async function call(method, path, body, token) {
   const r = await fetch(B + path, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body && JSON.stringify(body) });

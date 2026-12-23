@@ -35,8 +35,9 @@ npm test
 | `DATABASE_URL`, `JWT_SECRET` | required |
 | `REDIS_HOST`, `REDIS_PORT` | job queue for report exports |
 | `CORS_ORIGIN` | allowed web origins, comma separated |
-| `GROQ_API_KEY`, `NVIDIA_API_KEY` | model providers, tried in this order; both optional |
-| `AI_DAILY_LIMIT` | model calls per day, default 200: Groq allows 100 free requests a day, then the free NVIDIA fallback answers |
+| `GROQ_API_KEY`, `NVIDIA_API_KEY` | model providers, both optional. Texts and pictures have separate lists of models in `src/ai/ai.service.ts`; when one refuses, the next is asked |
+| `AI_DAILY_LIMIT`, `AI_DAILY_PICTURE_LIMIT` | questions per day about texts and about pictures, default 200 each. Groq allows 100 free requests a day per model, so the model that reads pictures never gets a text |
+| `AI_TEST_URL` | tests only, ignored in production: the address that answers instead of every model |
 | `API_PROXY_KEY` | shared with the site: lets it pass the visitor's address for the rate limits |
 | `AGENT_CRON` | `on` refreshes agent findings every 15 minutes |
 | `SEED_ADMIN_PASSWORD` | required only by `prisma db seed` |
@@ -44,3 +45,14 @@ npm test
 ## Limits
 
 One city is loaded (Vaughan, residential zones). The zone is chosen by the applicant or a clerk, not found from the address; site-specific exceptions go to a person. Titles and labelled numbers are read from PDF files and pictures, drawings are not measured. No email is sent and no fees are taken.
+
+## Tests that involve a language model
+
+`live-files`, `live-paths`, `live-building`, `live-inspections` and `live-zones` send applications, and an application makes the server ask a model. They run on a stand: the built server with its own database and a local program that answers instead of the models. The free quota stays for real drawings.
+
+```bash
+npm run build && node test/stand.mjs                 # Node 22 and docker
+CASES=base.jsonl.gz node test/stand.mjs              # with earlier decisions, adds live-zones
+```
+
+The stand also sends a photo of a drawing while models refuse: 429, 503, a reply that is not JSON, all of them at once. These tests stop at once when pointed at any other server; `LIVE_MODEL=1` allows one deliberate live run.

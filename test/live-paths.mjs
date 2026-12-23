@@ -1,7 +1,9 @@
 // Walks both paths against a running server and checks tenant isolation.
 // Usage: node test/live-paths.mjs https://host/api/v1   (removes its data at the end)
 import assert from 'node:assert/strict';
+import { standOnly } from './live-model.mjs';
 const API = process.argv[2] ?? 'http://localhost:3096/api/v1';
+standOnly(API);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function call(method, path, { token, body, origin } = {}) {
   const res = await fetch(API + path, {
