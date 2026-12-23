@@ -192,7 +192,7 @@ export function runCheck(
     const ok = within(r.limit);
     // The answers leave open which limit applies, and the number lies between the two.
     const maybe = ok ? r.strict?.find((m) => !within(m.limit)) : r.relaxed?.find((m) => (m.exactly ? best.value === m.limit : within(m.limit)));
-    if (maybe) return { ...base, proposed: best.shown, result: 'review' as const, valueFrom: best.from, explanation: maybe.why, depends: true };
+    if (maybe) return { ...base, proposed: best.shown, result: 'review' as const, valueFrom: best.from, explanation: maybe.why, depends: true as const };
     if (!ok && r.key === 'heightM') heightFails = true;
     const gap = Math.round(Math.abs(best.value - r.limit) * 100) / 100;
     // Ontario lets a yard be up to 10% smaller without a variance, outside of a few areas.
