@@ -220,11 +220,13 @@ export class CasesService {
       this.notes(asked, dto.work),
       this.sameAddress(dto.city, dto.address),
     ]);
+    const shown = [...variances.flatMap((v) => [...v.cases, ...v.refused]), ...sameAddress].map((c) => c.id);
     return {
       asOf: base.as_of,
       base: { cases: base.cases, withNumbers: base.numbers },
       variances,
       sameAddress,
+      sources: await this.credits(shown),
       work,
       law,
       notes,
@@ -334,6 +336,24 @@ export class CasesService {
   }
 
   /** Earlier files at the same address. An outcome of null means the source lists the file without its result. */
+  /** Case texts are quoted from open data: the licences ask to name the source and link the licence next to them. */
+  private async credits(ids: string[]) {
+    if (!ids.length) return [];
+    const rows = await this.read<{ title: string; url: string; license: string; licenseUrl: string | null }>(
+      `SELECT s.title, s.url, s.license, s.license_url AS "licenseUrl" FROM kb.source s
+       WHERE s.key IN (SELECT source FROM kb.decision WHERE id = ANY($1::text[])) ORDER BY s.records DESC`,
+      [...new Set(ids)],
+    );
+    // Two sets of one dataset are named once.
+    const once = rows.filter((r, i) => rows.findIndex((x) => x.url === r.url) === i);
+    return once.map((r) => ({
+      ...r,
+      attribution: r.license.startsWith('Open Government Licence')
+        ? `Contains information licensed under the ${r.license}`
+        : `${r.license}, long texts shortened by CityPULSE`,
+    }));
+  }
+
   private async sameAddress(city?: string, address?: string) {
     const key = addressKey(address);
     if (!city || !key) return [];

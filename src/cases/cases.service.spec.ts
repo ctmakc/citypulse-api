@@ -11,11 +11,17 @@ const full = (id: string) => ({
   outcome_text: 'Approved', conditions: ['That a tree permit be obtained'], tests: null, reasons: 'The variance is not minor.', url: `https://x/${id}`, url_kind: 'decision',
 });
 
+const SOURCES = [
+  { title: 'Brampton files', url: 'https://b', license: 'CC BY 4.0', licenseUrl: 'https://cc' },
+  { title: 'Kitchener files', url: 'https://k', license: 'Open Government Licence – Kitchener', licenseUrl: 'https://ogl' },
+];
+
 function setup(rows: ReturnType<typeof cand>[]) {
   const prisma = {
     permitApplication: { findFirst: jest.fn() },
     $queryRawUnsafe: jest.fn((sql: string, ...args: unknown[]) => {
       if (sql.includes('AS as_of')) return Promise.resolve([{ cases: 100, numbers: 50, as_of: '2026-12-22' }]);
+      if (sql.includes('FROM kb.source s')) return Promise.resolve(SOURCES);
       if (sql.includes('DISTINCT ON')) return Promise.resolve(rows);
       if (sql.includes('ANY($1::text[])') && sql.includes('kb.decision')) return Promise.resolve((args[0] as string[]).map(full));
       return Promise.resolve([]);
@@ -85,10 +91,21 @@ describe('CasesService', () => {
     const { prisma, service } = setup([cand('kept'), cand('gone'), cand('gone-refused', { outcome: 'refused' })]);
     const base = prisma.$queryRawUnsafe.getMockImplementation()!;
     prisma.$queryRawUnsafe.mockImplementation(((sql: string, ...args: unknown[]) =>
-      sql.includes('ANY($1::text[])') && sql.includes('kb.decision') ? Promise.resolve([full('kept')]) : base(sql, ...args)) as never);
+      sql.includes('ANY($1::text[])') && !sql.includes('kb.source') && sql.includes('kb.decision') ? Promise.resolve([full('kept')]) : base(sql, ...args)) as never);
     const [v] = (await service.similar(ask)).variances;
     expect(v.cases.map((c) => c.id)).toEqual(['kept']);
     expect(v.refused).toEqual([]);
+  });
+
+  it('names the source and the licence of the files it quotes, and nothing when no file is shown', async () => {
+    const { prisma, service } = setup([cand('a'), cand('r', { outcome: 'refused' })]);
+    const r = await service.similar(ask);
+    expect(r.sources.map((s) => s.licenseUrl)).toEqual(['https://cc', 'https://ogl']);
+    expect(r.sources[0].attribution).toContain('shortened');
+    expect(r.sources[1].attribution).toBe('Contains information licensed under the Open Government Licence – Kitchener');
+    const call = prisma.$queryRawUnsafe.mock.calls.find(([sql]) => sql.includes('FROM kb.source s'));
+    expect(call?.[1]).toEqual(expect.arrayContaining(['a', 'r']));
+    expect((await setup([]).service.similar(ask)).sources).toEqual([]);
   });
 
   it('compares parking in spaces and names the unit', async () => {
