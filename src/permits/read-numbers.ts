@@ -9,6 +9,8 @@ export interface Extracted {
   original?: string;
   /** "about 6 m", "under 9 m": a person has to confirm the exact number. */
   approximate?: boolean;
+  /** Another number of the same kind stayed unread, so this one may be the wrong pick. */
+  unsure?: boolean;
 }
 export type ExtractedValues = Partial<Record<Measurement, Extracted>>;
 
@@ -146,21 +148,32 @@ export function assignNumbers(raw: unknown, numbers: Candidate[]): ExtractedValu
   return out;
 }
 
-/** True when the model said something about every number. Otherwise "no number found" would be untrue. */
-export function readsEveryNumber(raw: unknown, numbers: Candidate[]): boolean {
-  if (!numbers.length) return true;
-  if (!Array.isArray(raw)) return false;
+/** Positions (from 1) of the numbers the model said nothing about. */
+export function skippedNumbers(raw: unknown, numbers: Candidate[]): number[] {
   const said = new Set(
-    raw
+    (Array.isArray(raw) ? raw : [])
       .filter((r) => r && typeof r === 'object' && typeof (r as { is?: unknown }).is === 'string')
       .map((r) => Number((r as { n?: unknown }).n)),
   );
-  return numbers.every((_, i) => said.has(i + 1));
+  return numbers.map((_, i) => i + 1).filter((n) => !said.has(n));
+}
+
+/**
+ * A number nobody labelled could belong to any standard of its kind, so what was
+ * read from the text for those standards is left to a person.
+ */
+export function doubtSkipped(values: ExtractedValues, numbers: Candidate[], skipped: number[]): ExtractedValues {
+  const kinds = new Set(skipped.map((n) => numbers[n - 1].kind));
+  return Object.fromEntries(
+    Object.entries(values).map(([key, v]) => [key, kinds.has(KIND[key as Measurement]) ? { ...v, unsure: true } : v]),
+  );
 }
 
 /** What the model sees: the description and the numbers the code found in it. */
-export function readingTask(description: string, numbers: Candidate[]): string {
-  const list = numbers.map((c, i) => `${i + 1}. ${JSON.stringify(c.quote)} (${c.kind === 'length' ? `${c.value} m` : c.kind === 'share' ? `${c.value}%` : c.value})`);
+export function readingTask(description: string, numbers: Candidate[], only?: number[]): string {
+  const list = numbers
+    .map((c, i) => `${i + 1}. ${JSON.stringify(c.quote)} (${c.kind === 'length' ? `${c.value} m` : c.kind === 'share' ? `${c.value}%` : c.value})`)
+    .filter((_, i) => !only || only.includes(i + 1));
   return `DESCRIPTION\n${description}\n\nNUMBERS\n${list.join('\n') || 'none'}`;
 }
 
@@ -176,5 +189,5 @@ K is one of:
 - "parkingSpaces": cars or parking spaces that fit on the lot after the work.
 - "frontLandscapePct": share of the front yard that is landscaped, green or planted after the work.
 - "other": everything else, including the situation before the work, sizes of the addition, rooms, sheds or fences, the lot itself, budgets, ages and what the by-law asks for.
-When you are not sure, answer "other".
+When you are not sure, answer "other". The list in your answer has one entry for every number, also for each "other".
 S is at most two plain sentences for the clerk saying what the applicant wants to build. No opinion on approval, no numbers that are not in the text.`;

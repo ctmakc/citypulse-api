@@ -87,25 +87,42 @@ describe('PermitsService', () => {
     expect(data.check.rules[0]).toMatchObject({ id: 'Z-01', result: 'fail', valueFrom: 'text' });
   });
 
-  it('asks once more when the model skips a number', async () => {
+  const TWO = { ...APP, proposal: 'The addition is 3.2 m deep. It leaves 4.8 m to the rear lot line.' };
+  const reply = (numbers: unknown) => ({ json: { numbers, summary: 's' }, provider: 'Groq', model: 'm' });
+  const saved = (prisma: ReturnType<typeof setup>['prisma']) => prisma.permitApplication.update.mock.calls[0][0].data;
+
+  it('asks another model about the skipped number only and keeps the first answer', async () => {
     const { prisma, ai, service } = setup();
-    const full = { json: { numbers: [{ n: '1', is: 'rearYardM' }], summary: 's' }, provider: 'NVIDIA', model: 'm' };
-    ai.completeJson.mockResolvedValueOnce({ ...full, json: { summary: 's' } }).mockResolvedValueOnce(full);
-    await service.check(APP as never);
-    const { data } = prisma.permitApplication.update.mock.calls[0][0];
-    expect(ai.completeJson).toHaveBeenCalledTimes(2);
-    expect(data.checkStatus).toBe('DONE');
-    expect(data.check.rules[0]).toMatchObject({ result: 'fail', valueFrom: 'text' });
+    ai.completeJson
+      .mockResolvedValueOnce(reply([{ n: 2, is: 'rearYardM' }]))
+      .mockResolvedValueOnce(reply([{ n: 1, is: 'other' }, { n: 2, is: 'other' }]));
+    await service.check(TWO as never);
+    const [, task, last] = ai.completeJson.mock.calls[1];
+    expect(task).toContain('1. "The addition is 3.2 m deep"');
+    expect(task).not.toContain('2. "It leaves');
+    expect(last).toBe('Groq');
+    expect(saved(prisma).checkStatus).toBe('DONE');
+    expect(saved(prisma).check.rules[0]).toMatchObject({ result: 'fail', valueFrom: 'text' });
   });
 
-  it('says the description was not read when the second answer is incomplete too', async () => {
+  it.each([
+    ['is incomplete too', () => Promise.resolve(reply([]))],
+    ['fails', () => Promise.reject(new AiUnavailableError('down'))],
+  ])('leaves the numbers of that kind to a person when the second answer %s', async (_name, second) => {
     const { prisma, ai, service } = setup();
-    ai.completeJson.mockResolvedValue({ json: { numbers: [], summary: 's' }, provider: 'NVIDIA', model: 'm' });
+    ai.completeJson.mockResolvedValueOnce(reply([{ n: 2, is: 'rearYardM' }])).mockImplementationOnce(second);
+    await service.check(TWO as never);
+    expect(saved(prisma).checkStatus).toBe('DONE');
+    expect(saved(prisma).check.rules[0]).toMatchObject({ result: 'review', proposed: '4.8 m, to confirm' });
+  });
+
+  it('says the description was not read when both answers cover no number', async () => {
+    const { prisma, ai, service } = setup();
+    ai.completeJson.mockResolvedValue(reply([]));
     await service.check(APP as never);
-    const { data } = prisma.permitApplication.update.mock.calls[0][0];
     expect(ai.completeJson).toHaveBeenCalledTimes(2);
-    expect(data.checkStatus).toBe('UNAVAILABLE');
-    expect(data.check.model).toBeNull();
+    expect(saved(prisma).checkStatus).toBe('UNAVAILABLE');
+    expect(saved(prisma).check.model).toBeNull();
   });
 
   it.each([

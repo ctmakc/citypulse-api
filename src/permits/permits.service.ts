@@ -15,7 +15,7 @@ import {
   type CheckInput,
   type Values,
 } from './permit-check';
-import { EXTRACTION_PROMPT, assignNumbers, findNumbers, readingTask, readsEveryNumber } from './read-numbers';
+import { EXTRACTION_PROMPT, assignNumbers, doubtSkipped, findNumbers, readingTask, skippedNumbers } from './read-numbers';
 
 const FINAL: PermitStatus[] = ['APPROVED', 'DECLINED'];
 const MAX_MODEL_CHECKS_PER_TENANT = 12;
@@ -201,15 +201,26 @@ export class PermitsService {
       });
       if (used >= MAX_MODEL_CHECKS_PER_TENANT) throw new AiLimitError('Tenant limit reached');
       const numbers = findNumbers(app.proposal);
-      const ask = () => this.ai.completeJson(EXTRACTION_PROMPT, readingTask(app.proposal, numbers));
-      let reply = await ask();
-      if (!readsEveryNumber(reply.json.numbers, numbers)) {
-        this.logger.warn(`${reply.provider} skipped some numbers for ${app.id}, asking again`);
-        reply = await ask();
-        if (!readsEveryNumber(reply.json.numbers, numbers)) throw new Error('The reply does not cover every number');
+      const reply = await this.ai.completeJson(EXTRACTION_PROMPT, readingTask(app.proposal, numbers));
+      let labels = Array.isArray(reply.json.numbers) ? (reply.json.numbers as unknown[]) : [];
+      let skipped = skippedNumbers(labels, numbers);
+      if (skipped.length) {
+        this.logger.warn(`${reply.provider} skipped ${skipped.length} of ${numbers.length} numbers for ${app.id}, asking again`);
+        try {
+          const again = await this.ai.completeJson(EXTRACTION_PROMPT, readingTask(app.proposal, numbers, skipped), reply.provider);
+          // Only the missing numbers: the second answer cannot overrule the first.
+          const wanted = new Set(skipped);
+          if (Array.isArray(again.json.numbers)) {
+            labels = labels.concat((again.json.numbers as { n?: unknown }[]).filter((r) => wanted.has(Number(r?.n))));
+          }
+        } catch (err) {
+          this.logger.warn(`Second reading failed for ${app.id}: ${(err as Error).message}`);
+        }
+        skipped = skippedNumbers(labels, numbers);
       }
+      if (numbers.length && skipped.length === numbers.length) throw new Error('The reply covers none of the numbers');
       const summary = reply.json.summary;
-      result = runCheck(input, assignNumbers(reply.json.numbers, numbers), {
+      result = runCheck(input, doubtSkipped(assignNumbers(labels, numbers), numbers, skipped), {
         model: `${reply.model} (${reply.provider})`,
         summary: typeof summary === 'string' ? summary.slice(0, 500) : null,
       });
