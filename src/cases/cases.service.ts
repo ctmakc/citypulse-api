@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { CONDITION_THEMES, DEFINITION_OF, KINDS, LAW_BY_WORK, MAX_KINDS, REFUSAL_THEMES, SETBACKS, workType, type Kind } from './case-kinds';
+import { CONDITION_THEMES, DEFINITION_OF, KINDS, LAW_BY_WORK, MAX_KINDS, REFUSAL_THEMES, unitOf, workType, type Kind } from './case-kinds';
 import {
   addressKey,
   bySize,
@@ -64,6 +64,31 @@ export class CasesService {
     }
   }
 
+  private readonly shared = new Map<string, Promise<unknown[]>>();
+  private loaded?: string;
+
+  /**
+   * Queries every application repeats are kept until the base is replaced. The loader swaps the whole schema,
+   * so the table's oid tells one base from the next.
+   */
+  private async readShared<T>(sql: string, ...args: unknown[]): Promise<T[]> {
+    const key = JSON.stringify([sql, args]);
+    let hit = this.shared.get(key) as Promise<T[]> | undefined;
+    if (!hit) {
+      hit = this.read<T>(sql, ...args);
+      this.shared.set(key, hit);
+      hit.catch(() => this.shared.delete(key));
+    }
+    return hit;
+  }
+
+  private async dropOldShared() {
+    const [row] = await this.read<{ oid: string }>(`SELECT 'kb.decision'::regclass::oid::text AS oid`);
+    if (row?.oid === this.loaded) return;
+    this.shared.clear();
+    this.loaded = row?.oid;
+  }
+
   async sources() {
     const rows = await this.read<Record<string, unknown>>(
       `SELECT s.key, s.title, s.license, s.license_url AS "licenseUrl", s.url, s.retrieved::text, s.records, s.note,
@@ -112,14 +137,15 @@ export class CasesService {
 
   async similar(dto: SimilarDto) {
     const houses = dto.building !== 'other';
-    const [base] = await this.read<{ cases: number; numbers: number; as_of: string }>(
+    await this.dropOldShared();
+    const [base] = await this.readShared<{ cases: number; numbers: number; as_of: string }>(
       `SELECT (SELECT count(*)::int FROM kb.decision WHERE outcome <> 'unknown') AS cases,
               (SELECT count(DISTINCT decision_id)::int FROM kb.variance) AS numbers,
               (SELECT max(retrieved)::text FROM kb.source) AS as_of`,
     );
     const asked = dto.variances.map((v) => {
       const rule = v.rule ?? (MAX_KINDS.includes(v.kind) ? 'max' : 'min');
-      return { ...v, rule, departure: departurePct(v.required, v.proposed, rule) ?? 0 };
+      return { ...v, rule, unit: v.unit ?? unitOf(v.kind), departure: departurePct(v.required, v.proposed, rule) ?? 0 };
     });
     const [variances, work, law, notes, sameAddress] = await Promise.all([
       Promise.all(asked.map((v) => this.oneVariance(v, dto, houses))),
@@ -141,25 +167,26 @@ export class CasesService {
   }
 
   private async oneVariance(
-    v: AskedVarianceDto & { rule: 'min' | 'max'; departure: number },
+    v: AskedVarianceDto & { rule: 'min' | 'max'; unit: string; departure: number },
     dto: SimilarDto,
     houses: boolean,
   ) {
     const label = KINDS[v.kind];
-    const head = { kind: v.kind, label, required: v.required, proposed: v.proposed, rule: v.rule, departurePct: v.departure };
+    const head = { kind: v.kind, label, required: v.required, proposed: v.proposed, unit: v.unit, rule: v.rule, departurePct: v.departure };
     const empty = { stats: null, cityStats: null, bySize: [], cases: [], refused: [], appeals: null, usualConditions: [], refusalThemes: [] };
     if (v.departure <= 0) return { ...head, ...empty, note: 'This number meets the standard: no variance is needed for it.' };
 
-    const rows = await this.read<CandidateRow>(
+    const rows = await this.readShared<CandidateRow>(
       `SELECT DISTINCT ON (d.id) d.id, d.city, d.body, d.zone, d.building, d.houses, coalesce(d.date, d.filed)::text AS date, d.outcome, d.pick,
               v.required, v.proposed, v.unit, v.departure, d.variance_count,
               d.reasons IS NOT NULL AS has_reasons, cardinality(d.conditions) > 0 AS has_conditions
        FROM kb.variance v JOIN kb.decision d ON d.id = v.decision_id
-       WHERE v.kind = $1 AND v.rule = $2 AND d.houses = $3 AND d.outcome IN ('approved', 'approved_conditions', 'refused')
+       WHERE v.kind = $1 AND v.rule = $2 AND d.houses = $3 AND v.unit = $4 AND d.outcome IN ('approved', 'approved_conditions', 'refused')
        ORDER BY d.id, v.departure DESC`,
       v.kind,
       v.rule,
       houses,
+      v.unit,
     );
     if (!rows.length) return { ...head, ...empty, note: `The base has no decisions with numbers for this standard yet.` };
 
@@ -267,7 +294,7 @@ export class CasesService {
   private async workStats(text: string | undefined, houses: boolean) {
     const type = workType(text);
     if (!type) return null;
-    const rows = await this.read<{ outcome: 'approved' | 'approved_conditions' | 'refused'; city: string; n: number }>(
+    const rows = await this.readShared<{ outcome: 'approved' | 'approved_conditions' | 'refused'; city: string; n: number }>(
       `SELECT outcome, city, count(*)::int AS n FROM kb.decision
        WHERE work = $1 AND houses = $2 AND body = 'CoA' AND pick = 'random' AND outcome IN ('approved', 'approved_conditions', 'refused')
        GROUP BY outcome, city`,
@@ -282,7 +309,7 @@ export class CasesService {
   /** The clauses to read next to this file: the test, the standard of the zone, what its words mean, and rules for this kind of work. */
   private async law(kinds: Kind[], city?: string, zone?: string, work?: string): Promise<LawClause[]> {
     const place = (city ?? 'Vaughan').toLowerCase();
-    const rows = await this.read<LawClause & { topics: string[] }>(
+    const rows = await this.readShared<LawClause & { topics: string[] }>(
       `SELECT id, doc, clause, title, left(text, 1500) AS text, topics, edition, url FROM kb.clause
        WHERE id = ANY($1::text[]) OR $2 = ANY(topics) ORDER BY id`,
       ALWAYS_LAW,
@@ -304,7 +331,7 @@ export class CasesService {
   }
 
   private async notes(asked: AskedNumber[], work?: string) {
-    const rows = await this.read<LawClause>(
+    const rows = await this.readShared<LawClause>(
       `SELECT id, doc, clause, title, text, edition, url FROM kb.clause WHERE id = ANY($1::text[])`,
       NOTE_CLAUSES,
     );

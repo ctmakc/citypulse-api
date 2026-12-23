@@ -2,6 +2,7 @@ import { Transform, Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { KIND_KEYS, type Kind } from '../case-kinds';
 
+const UNITS = ['m', 'm2', '%', 'spaces', 'storeys'];
 const trim = () => Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value));
 
 export class AskedVarianceDto {
@@ -10,6 +11,8 @@ export class AskedVarianceDto {
   @IsNumber() @Min(0) @Max(100000) proposed: number;
   /** Which way the standard goes; by default taken from the kind. */
   @IsOptional() @IsIn(['min', 'max']) rule?: 'min' | 'max';
+  /** By default taken from the kind: parking is counted in spaces, coverage in %. */
+  @IsOptional() @IsIn(UNITS) unit?: string;
 }
 
 export class SimilarDto {

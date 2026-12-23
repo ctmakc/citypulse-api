@@ -53,6 +53,27 @@ describe('CasesService', () => {
     expect(r.note).toContain('confirm it in the by-law');
   });
 
+  it('reads the shared rows once, and again only when a new base is loaded', async () => {
+    const { prisma, service } = setup([cand('a')]);
+    const base = prisma.$queryRawUnsafe.getMockImplementation()!;
+    let oid = '1';
+    prisma.$queryRawUnsafe.mockImplementation((sql: string, ...args: unknown[]) => (sql.includes('regclass') ? (Promise.resolve([{ oid }]) as never) : base(sql, ...args)));
+    const reads = () => prisma.$queryRawUnsafe.mock.calls.filter(([sql]) => sql.includes('DISTINCT ON')).length;
+    await Promise.all([service.similar(ask), service.similar(ask)]);
+    await service.similar(ask);
+    expect(reads()).toBe(1);
+    oid = '2';
+    await service.similar(ask);
+    expect(reads()).toBe(2);
+  });
+
+  it('compares parking in spaces and names the unit', async () => {
+    const { prisma, service } = setup([cand('a', { unit: 'spaces', required: 2, proposed: 1 })]);
+    const r = await service.similar({ variances: [{ kind: 'parking', required: 2, proposed: 1 }] });
+    expect(r.variances[0].unit).toBe('spaces');
+    expect(prisma.$queryRawUnsafe.mock.calls.find(([sql]) => sql.includes('DISTINCT ON'))).toContain('spaces');
+  });
+
   it('says that a number within the standard needs no variance', async () => {
     const r = await setup([cand('a')]).service.similar({ variances: [{ kind: 'rear_yard', required: 6, proposed: 6.4 }] });
     expect(r.variances[0].cases).toEqual([]);
