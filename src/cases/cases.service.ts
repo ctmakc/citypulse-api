@@ -205,6 +205,8 @@ export class CasesService {
     const approvedNear = ranked.filter((r) => r.outcome !== 'refused' && r.has_conditions).slice(0, NEIGHBOURS);
     const refusedNear = ranked.filter((r) => r.outcome === 'refused' && r.has_reasons).slice(0, NEIGHBOURS);
     const full = await this.full([...close, ...refused, ...approvedNear, ...refusedNear].map((r) => r.id));
+    // A new base may replace the old one between two queries: a file that is gone is left out.
+    const still = (list: CandidateRow[]) => list.filter((r) => full.has(r.id));
 
     const view = (r: CandidateRow) => {
       const f = full.get(r.id)!;
@@ -234,7 +236,7 @@ export class CasesService {
       };
     };
     const texts = (list: CandidateRow[], pick: (f: FullRow) => string[]) =>
-      list.map((r) => full.get(r.id)!).map((f) => ({ id: f.id, url: f.url, texts: pick(f) }));
+      still(list).map((r) => full.get(r.id)!).map((f) => ({ id: f.id, url: f.url, texts: pick(f) }));
 
     const stats = toStats(near.rows, scope);
     return {
@@ -243,8 +245,8 @@ export class CasesService {
       cityStats: home.length ? toStats(home, `${dto.city}, ${near.from}-${near.to}% past the standard`) : null,
       bySize: bySize(counted),
       appeals: toStats(appealed.rows, `Appeals, ${appealed.from}-${appealed.to}% past the standard: contested files only`),
-      cases: close.map(view),
-      refused: refused.map(view),
+      cases: still(close).map(view),
+      refused: still(refused).map(view),
       usualConditions: countThemes(CONDITION_THEMES, texts(approvedNear, (f) => f.conditions)).slice(0, 6),
       refusalThemes: countThemes(REFUSAL_THEMES, texts(refusedNear, (f) => [f.reasons ?? ''])).slice(0, 6),
       note:
