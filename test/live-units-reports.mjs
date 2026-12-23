@@ -9,7 +9,7 @@ const json = async (r) => { assert.ok(r.ok, `${r.status} ${r.url}`); return r.js
 const D = ['D-01', 'D-02', 'D-03', 'D-04', 'D-05', 'D-06', 'D-07', 'D-08'];
 const CASES = [
   [`We want to extend the kitchen (test). The back yard will be 18'6" deep, the smaller side yard is 115 cm. The house goes up to thirty-one feet six inches and covers fifty-two percent of the lot. There is room for two cars. Forty-five percent of the front yard is lawn.`,
-    [`5.64 m (18'6") fail`, '1.15 m (115 cm) fail', '52% fail', '9.6 m (thirty-one feet six inches) fail', '2 spaces pass', '45% fail']],
+    [`5.64 m (18'6") review`, '1.15 m (115 cm) review', '52% fail', '9.6 m (thirty-one feet six inches) fail', '2 spaces pass', '45% fail']],
   ['Rear addition (test). After the work the rear yard is 520 cm, the side yard is 1.3 metres, the house is 8.9 m high, two parking spaces stay, lot coverage is 41%, and 55 percent of the front yard stays landscaped.',
     ['5.2 m (520 cm) fail', '1.3 m pass', '41% pass', '8.9 m pass', '2 spaces pass', '55% pass']],
   ['Next to our house stands a garden shed that is 3 m tall (test). We are not changing the house itself. The lot is 15 m wide.',
