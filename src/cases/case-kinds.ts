@@ -26,6 +26,20 @@ export const MAX_KINDS: Kind[] = ['lot_coverage', 'height', 'floor_area', 'build
 /** Kinds that the reader of plans treats as a setback from a lot line. */
 export const SETBACKS: Kind[] = ['rear_yard', 'side_yard', 'exterior_side_yard', 'front_yard'];
 
+/**
+ * One kind can hold several standards: a parking space has a width, a length and a distance from the street.
+ * Only files about the same part are compared when a standard is looked up. First match wins.
+ */
+export const PARTS: Partial<Record<Kind, [string, RegExp][]>> = {
+  driveway: [['width', /width|wide/i], ['place', /setback|distance|from the/i]],
+  parking: [['width', /width|wide/i], ['length', /length|long/i], ['place', /street|setback|lot line|property line/i]],
+  height: [['building', /building height|dwelling/i]],
+  side_yard: [['garage', /garage|carport/i], ['porch', /porch|stair|deck|balcon/i]],
+  rear_yard: [['deck', /deck|porch|balcon|stair|patio/i]],
+  front_yard: [['garage', /garage|carport/i], ['porch', /porch|stair|veranda/i]],
+  landscaping: [['front', /front/i]],
+};
+
 export interface Theme {
   key: string;
   label: string;

@@ -49,8 +49,18 @@ describe('CasesService', () => {
     const r = await service.standards({ city: 'Kitchener' });
     expect(r.standards).toHaveLength(2);
     expect(r.standards[1]).toMatchObject({ kind: 'side_yard', varies: true });
-    expect(r.standards[0]).toMatchObject({ kind: 'rear_yard', files: 40, varies: false, seen: [{ value: 7.5, share: 75 }, { value: 4, share: 25 }] });
+    expect(r.standards[0]).toMatchObject({ kind: 'rear_yard', files: 40, varies: true, seen: [{ value: 7.5, share: 75 }, { value: 4, share: 25 }] });
     expect(r.note).toContain('confirm it in the by-law');
+  });
+
+  it('names a standard only when earlier files settle it, and says so when they do not', async () => {
+    const { prisma, service } = setup([]);
+    const rows = Array.from({ length: 12 }, (_, i) => ({ id: `d${i}`, address: `${i + 1} Oak Street`, required: 7.5, proposed: 6, text: 'rear yard' }));
+    prisma.$queryRawUnsafe.mockImplementation(((sql: string) => Promise.resolve(sql.includes('regclass') ? [{ oid: '1' }] : rows)) as never);
+    const r = await service.findStandards({ city: 'Kitchener', requests: [{ kind: 'rear_yard', proposed: 6 }, { kind: 'rear_yard', proposed: 2 }] });
+    expect(r.standards[0]).toMatchObject({ found: true, standard: 7.5, basis: { type: 'similar', files: 12, share: 100 } });
+    expect(r.standards[1]).toMatchObject({ found: false, standard: null, basis: null });
+    expect(r.standards[1].message).toContain('Standard not found');
   });
 
   it('reads the shared rows once, and again only when a new base is loaded', async () => {
