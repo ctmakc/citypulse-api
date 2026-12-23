@@ -48,6 +48,22 @@ describe('CasesService', () => {
     expect(r.variances[0].note).toContain('no variance is needed');
   });
 
+  it('warns that a setback within 90% of the standard may need no variance, and only then', async () => {
+    const { prisma, service } = setup([cand('a')]);
+    const other = prisma.$queryRawUnsafe.getMockImplementation()!;
+    prisma.$queryRawUnsafe.mockImplementation((sql: string, ...args: unknown[]) =>
+      sql.includes("'planning-act:34(1.4)'")
+        ? (Promise.resolve([
+            { id: 'planning-act:34(1.4)', text: 'a minimum setback distance is deemed to be the prescribed percentage', url: 'https://law' },
+            { id: 'oreg-545-06:1.1', text: 'the prescribed percentage is 90 per cent.', url: 'https://reg' },
+          ]) as never)
+        : other(sql, ...args),
+    );
+    const at = async (proposed: number) => (await service.similar({ variances: [{ kind: 'rear_yard', required: 6, proposed }] })).notes;
+    expect((await at(5.4))[0].text).toContain('here 5.4 m');
+    expect(await at(5.39)).toEqual([]);
+  });
+
   it('answers 503 while the base is not loaded', async () => {
     const { prisma, service } = setup([]);
     prisma.$queryRawUnsafe.mockRejectedValue(new Error('relation "kb.source" does not exist'));

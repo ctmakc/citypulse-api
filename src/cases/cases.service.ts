@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { CONDITION_THEMES, KINDS, MAX_KINDS, REFUSAL_THEMES, SETBACKS, workType, type Kind } from './case-kinds';
+import { CONDITION_THEMES, DEFINITION_OF, KINDS, LAW_BY_WORK, MAX_KINDS, REFUSAL_THEMES, SETBACKS, workType, type Kind } from './case-kinds';
 import {
   addressKey,
   bySize,
@@ -98,7 +98,7 @@ export class CasesService {
     const [variances, work, law, notes, sameAddress] = await Promise.all([
       Promise.all(asked.map((v) => this.oneVariance(v, dto, houses))),
       this.workStats(dto.work, houses),
-      this.law(asked.map((v) => v.kind), dto.city, dto.zone),
+      this.law(asked.map((v) => v.kind), dto.city, dto.zone, dto.work),
       this.notes(asked),
       this.sameAddress(dto.city, dto.address),
     ]);
@@ -253,37 +253,52 @@ export class CasesService {
     return stats && { key: type.key, label: type.label, ...stats };
   }
 
-  private async law(kinds: Kind[], city?: string, zone?: string): Promise<LawClause[]> {
-    const vaughan = !city || city.toLowerCase() === 'vaughan';
-    const rows = await this.read<LawClause & { doc_key: string; topics: string[] }>(
-      `SELECT id, doc, doc_key, clause, title, left(text, 1500) AS text, topics, edition, url FROM kb.clause
-       WHERE topics && $1::text[] AND ($2 OR doc_key NOT LIKE 'vaughan%') ORDER BY doc_key, id`,
-      ['minor_variance_tests', ...kinds],
-      vaughan,
+  /** The clauses to read next to this file: the test, the standard of the zone, what its words mean, and rules for this kind of work. */
+  private async law(kinds: Kind[], city?: string, zone?: string, work?: string): Promise<LawClause[]> {
+    const place = (city ?? 'Vaughan').toLowerCase();
+    const rows = await this.read<LawClause & { topics: string[] }>(
+      `SELECT id, doc, clause, title, left(text, 1500) AS text, topics, edition, url FROM kb.clause
+       WHERE 'minor_variance_tests' = ANY(topics) OR $1 = ANY(topics) ORDER BY id`,
+      `city:${place}`,
     );
-    const rank = (c: { topics: string[]; clause: string }) =>
-      (c.topics.includes('minor_variance_tests') ? 0 : 2) - (zone && c.topics.includes(`zone:${zone.toUpperCase()}`) ? 1 : 0);
-    return rows
-      .filter((c) => {
-        const zones = c.topics.filter((t) => t.startsWith('zone:'));
-        return !zones.length || (zone ? zones.includes(`zone:${zone.toUpperCase()}`) : false);
-      })
-      .sort((a, b) => rank(a) - rank(b))
-      .slice(0, 8)
+    const zoned = `zone:${(zone ?? '').toUpperCase()}`;
+    const general = (c: { topics: string[] }) => !c.topics.some((t) => t.startsWith('zone:'));
+    const words = LAW_BY_WORK.filter((w) => work && w.work.test(work)).map((w) => w.title);
+    const picked = [
+      ...rows.filter((c) => c.topics.includes('minor_variance_tests')).slice(0, 1),
+      ...kinds.flatMap((k) => rows.filter((c) => c.topics.includes(k) && c.topics.includes(zoned)).slice(0, 2)),
+      ...kinds.flatMap((k) => rows.filter((c) => c.topics.includes('definition') && DEFINITION_OF[k]?.test(c.title ?? '')).slice(0, 1)),
+      ...words.flatMap((re) => rows.filter((c) => general(c) && !c.topics.includes('definition') && re.test(c.title ?? '')).filter((c, i, all) => all.findIndex((x) => x.title === c.title) === i).slice(0, 2)),
+    ];
+    return [...new Map(picked.map((c) => [c.id, c])).values()]
+      .slice(0, 10)
       .map((c) => ({ id: c.id, doc: c.doc, clause: c.clause, title: c.title, text: c.text, edition: c.edition, url: c.url }));
   }
 
-  /** Points a clerk would want to hear before reading the cases. Each one quotes a clause that is in the base. */
-  private async notes(asked: { kind: Kind; departure: number }[]) {
-    const small = asked.filter((v) => SETBACKS.includes(v.kind) && v.departure > 0 && v.departure <= 10);
-    if (!small.length) return [];
+  /**
+   * Ontario deems a minimum setback to be 90% of the by-law figure on most serviced
+   * residential lots, so a small shortfall may need no variance at all. Both the rule
+   * and the percentage are read from the base: without them there is no note.
+   */
+  private async notes(asked: { kind: Kind; required: number; proposed: number; departure: number }[]) {
+    const setbacks = asked.filter((v) => SETBACKS.includes(v.kind) && v.departure > 0);
+    if (!setbacks.length) return [];
     const rows = await this.read<LawClause>(
-      `SELECT id, doc, clause, title, text, edition, url FROM kb.clause WHERE 'as_of_right_setback' = ANY(topics) ORDER BY id LIMIT 1`,
+      `SELECT id, doc, clause, title, text, edition, url FROM kb.clause WHERE id IN ('planning-act:34(1.4)', 'oreg-545-06:1.1')`,
     );
-    return rows.map((c) => ({
-      text: `${small.map((v) => KINDS[v.kind]).join(' and ')}: the shortfall is 10% or less. Check ${c.doc}, ${c.clause} first: the setback may be allowed without a variance.`,
-      clause: `${c.doc}, ${c.clause}`,
-      url: c.url,
-    }));
+    const act = rows.find((r) => r.id.startsWith('planning-act'));
+    const percent = Number(rows.find((r) => r.id.startsWith('oreg'))?.text.match(/(\d+) per cent/)?.[1]);
+    if (!act || !(percent > 50 && percent < 100)) return [];
+    return setbacks
+      .map((v) => ({ v, floor: Math.round(v.required * percent) / 100 }))
+      .filter(({ v, floor }) => v.proposed >= floor)
+      .map(({ v, floor }) => ({
+        kind: v.kind,
+        text:
+          `${KINDS[v.kind]} of ${v.proposed} m may need no variance. The Planning Act sets the minimum setback at ${percent}% of the by-law figure, here ${floor} m. ` +
+          'It does not apply in the Greenbelt, on lots without municipal water and sewer, or on land within 300 m of a railway or 120 m of a wetland, inland lake, the Great Lakes shoreline or a stream valley. Check the lot first.',
+        clause: 'Planning Act s. 34(1.4) and (1.5), O. Reg. 545/06 s. 1.1, O. Reg. 254/23',
+        url: act.url,
+      }));
   }
 }
