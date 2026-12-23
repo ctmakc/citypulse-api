@@ -25,6 +25,15 @@ describe('zoning comparison', () => {
     expect(r.totals).toMatchObject({ pass: 6, fail: 0, review: 0 });
   });
 
+  it('leaves a yard within 10% of the limit to a person, as the Planning Act allows', () => {
+    const rear = (rearYardM: number) => rule(runCheck(input({ measurements: { rearYardM } })), 'Z-01');
+    expect(rear(5.4)).toMatchObject({ result: 'review', nearLimit: { basis: 'Planning Act, s. 34 (1.4)' } });
+    expect(rear(5.39).result).toBe('fail');
+    expect(rear(6).nearLimit).toBeUndefined();
+    // Height and coverage have no such rule.
+    expect(rule(runCheck(input({ measurements: { heightM: 9.6 } })), 'Z-04').result).toBe('fail');
+  });
+
   it('sends a missing number to a person instead of passing it', () => {
     expect(runCheck(input()).totals.review).toBe(6);
   });
