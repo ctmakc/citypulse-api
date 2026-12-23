@@ -23,12 +23,12 @@ const results = (r) => Object.fromEntries(r.check.documents.map((d) => [d.id, d.
 
 const [a, b] = (await Promise.all([call('POST', '/demo/session'), call('POST', '/demo/session')])).map((r) => { assert.equal(r.status, 201); return r.json; });
 const T = a.access_token;
-const apply = (body) => call('POST', '/permits', null, { tenantId: a.tenantId, applicantName: 'TEST AGENT', address: '1 Test St', proposal: 'test', documents: [], ...body });
+const apply = (body) => call('POST', '/permits', null, { tenantId: a.tenantId, applicantName: 'TEST AGENT', address: '1 Test St', proposal: 'test: work on a detached house, nothing more to add', documents: [], ...body });
 const row = async (reference) => (await call('GET', '/permits', T)).json.find((p) => p.reference === reference);
 try {
   const rules = (await call('GET', '/permits/ruleset')).json;
   assert.deepEqual(rules.building.map((k) => k.kind), ['new_house', 'addition', 'deck', 'secondary_unit', 'demolition']);
-  assert.ok(rules.building.every((k) => k.documents.every((d) => d.sourceUrl.startsWith('https://') && d.quote)));
+  assert.ok(rules.building.every((k) => k.documents.every((d) => d.sourceUrl.startsWith('https://') && !('quote' in d))));
   ok(`the list is open: ${rules.building.map((k) => `${k.kind} ${k.documents.length}`).join(', ')}`);
 
   assert.equal((await apply({ kind: 'bridge' })).status, 400);

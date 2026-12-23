@@ -9,12 +9,12 @@ const doc = (r: ReturnType<typeof runCheck>, id: string) => r.documents.find((d)
 const file = (docId: string | null, also: string[] = []) => ({ id: 'f-1', name: 'set.pdf', version: 1, docId, also, doubt: null, values: {} });
 
 describe('documents for a building permit', () => {
-  it('every line has a source, a quote and a condition in words', () => {
+  it('every line has a source and a condition in our own words, and no text copied from the City', () => {
     for (const kind of BUILDING_KINDS) {
       expect(documentsOf(kind).length).toBeGreaterThan(9);
       for (const d of documentsOf(kind)) {
         expect(d.sourceUrl).toMatch(/^https:\/\//);
-        expect(d.quote.length).toBeGreaterThan(5);
+        expect(d).not.toHaveProperty('quote');
         expect(CONDITIONS[d.when]).toBeTruthy();
       }
     }
