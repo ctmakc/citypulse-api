@@ -1,7 +1,8 @@
 import { Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { CONDITION_THEMES, KINDS, MAX_KINDS, REFUSAL_THEMES, SETBACKS, workType, type Kind } from './case-kinds';
+import { CONDITION_THEMES, DEFINITION_OF, KINDS, LAW_BY_WORK, MAX_KINDS, REFUSAL_THEMES, SETBACKS, workType, type Kind } from './case-kinds';
 import {
+  addressKey,
   bySize,
   countable,
   countThemes,
@@ -14,12 +15,18 @@ import {
   type CandidateRow,
 } from './cases.logic';
 import { failedStandards } from './from-check';
-import type { AskedVarianceDto, SimilarDto } from './dto/similar.dto';
+import { lawNotes, NOTE_CLAUSES, type AskedNumber, type LawClause } from './notes';
+import type { AskedVarianceDto, SimilarDto, StandardsDto } from './dto/similar.dto';
 
 const CLOSE = 6;
 const REFUSED = 4;
 /** Conditions and refusal grounds are counted over this many of the closest decisions. */
 const NEIGHBOURS = 60;
+/** Standards seen fewer times than this are left out: a handful of files says little about a city. */
+const STANDARDS_MIN = 10;
+const STANDARDS_SHOWN = 5;
+/** The four tests, the power to set conditions, who may appeal and by when. */
+const ALWAYS_LAW = ['planning-act:45(1)', 'planning-act:45(9)', 'planning-act:45(12)'];
 
 interface FullRow {
   id: string;
@@ -29,6 +36,7 @@ interface FullRow {
   address: string | null;
   zone: string | null;
   date: string | null;
+  filed: string | null;
   summary: string | null;
   outcome: string;
   outcome_text: string | null;
@@ -37,16 +45,6 @@ interface FullRow {
   reasons: string | null;
   url: string;
   url_kind: string;
-}
-
-export interface LawClause {
-  id: string;
-  doc: string;
-  clause: string;
-  title: string | null;
-  text: string;
-  edition: string | null;
-  url: string;
 }
 
 @Injectable()
@@ -58,7 +56,7 @@ export class CasesService {
     try {
       return await this.prisma.$queryRawUnsafe<T[]>(sql, ...args);
     } catch (err) {
-      if (/relation "kb\.|schema "kb"/.test((err as Error).message)) {
+      if (/relation "kb\.|schema "kb"|column .* does not exist/.test((err as Error).message)) {
         throw new ServiceUnavailableException('The case base is not loaded yet');
       }
       throw err;
@@ -68,23 +66,53 @@ export class CasesService {
   async sources() {
     const rows = await this.read<Record<string, unknown>>(
       `SELECT s.key, s.title, s.license, s.license_url AS "licenseUrl", s.url, s.retrieved::text, s.records, s.note,
+              (SELECT count(*)::int FROM kb.decision d WHERE d.source = s.key AND d.outcome <> 'unknown') AS "withOutcome",
               (SELECT count(DISTINCT v.decision_id)::int FROM kb.variance v JOIN kb.decision d ON d.id = v.decision_id WHERE d.source = s.key) AS "withNumbers"
        FROM kb.source s ORDER BY s.records DESC`,
     );
-    return { sources: rows, cases: rows.reduce((n, r) => n + Number(r.records), 0) };
+    return { sources: rows, cases: rows.reduce((n, r) => n + Number(r.withOutcome), 0) };
+  }
+
+  /**
+   * Standards named in earlier files of one city, most frequent first. The city's by-law is not in the base:
+   * this tells a clerk what to look for, with the share of files behind each number.
+   */
+  async standards(dto: StandardsDto) {
+    const rows = await this.read<{ kind: Kind; rule: string; unit: string; required: number; files: number; total: number }>(
+      `WITH seen AS (
+         SELECT v.kind, v.rule, v.unit, v.required, count(DISTINCT v.decision_id)::int AS files
+         FROM kb.variance v JOIN kb.decision d ON d.id = v.decision_id
+         WHERE lower(d.city) = lower($1) AND d.houses = $2 AND v.kind <> 'other'
+         GROUP BY 1, 2, 3, 4)
+       SELECT *, (sum(files) OVER (PARTITION BY kind, rule, unit))::int AS total FROM seen ORDER BY kind, files DESC, required`,
+      dto.city,
+      dto.building !== 'other',
+    );
+    const groups = new Map<string, { kind: Kind; label: string; rule: string; unit: string; files: number; seen: { value: number; files: number; share: number }[] }>();
+    for (const r of rows) {
+      const key = `${r.kind} ${r.rule} ${r.unit}`;
+      const g = groups.get(key) ?? { kind: r.kind, label: KINDS[r.kind], rule: r.rule, unit: r.unit, files: r.total, seen: [] };
+      if (g.seen.length < STANDARDS_SHOWN) g.seen.push({ value: r.required, files: r.files, share: Math.round((r.files / r.total) * 100) });
+      groups.set(key, g);
+    }
+    return {
+      city: dto.city,
+      standards: [...groups.values()].filter((g) => g.files >= STANDARDS_MIN).sort((a, b) => b.files - a.files),
+      note: 'Taken from earlier decisions, not from the by-law. The standard depends on the zone: confirm it in the by-law.',
+    };
   }
 
   async forPermit(tenantId: string, id: string) {
     const app = await this.prisma.permitApplication.findFirst({ where: { id, tenantId } });
     if (!app) throw new NotFoundException('Application not found');
     const { city, zone, variances } = failedStandards(app.check);
-    return this.similar({ city, zone, building: 'house', work: app.proposal, variances });
+    return this.similar({ city, zone, building: 'house', work: app.proposal, address: app.address, variances });
   }
 
   async similar(dto: SimilarDto) {
     const houses = dto.building !== 'other';
     const [base] = await this.read<{ cases: number; numbers: number; as_of: string }>(
-      `SELECT (SELECT count(*)::int FROM kb.decision) AS cases,
+      `SELECT (SELECT count(*)::int FROM kb.decision WHERE outcome <> 'unknown') AS cases,
               (SELECT count(DISTINCT decision_id)::int FROM kb.variance) AS numbers,
               (SELECT max(retrieved)::text FROM kb.source) AS as_of`,
     );
@@ -92,16 +120,18 @@ export class CasesService {
       const rule = v.rule ?? (MAX_KINDS.includes(v.kind) ? 'max' : 'min');
       return { ...v, rule, departure: departurePct(v.required, v.proposed, rule) ?? 0 };
     });
-    const [variances, work, law, notes] = await Promise.all([
+    const [variances, work, law, notes, sameAddress] = await Promise.all([
       Promise.all(asked.map((v) => this.oneVariance(v, dto, houses))),
       this.workStats(dto.work, houses),
-      this.law(asked.map((v) => v.kind), dto.city, dto.zone),
-      this.notes(asked),
+      this.law(asked.map((v) => v.kind), dto.city, dto.zone, dto.work),
+      this.notes(asked, dto.work),
+      this.sameAddress(dto.city, dto.address),
     ]);
     return {
       asOf: base.as_of,
       base: { cases: base.cases, withNumbers: base.numbers },
       variances,
+      sameAddress,
       work,
       law,
       notes,
@@ -120,7 +150,7 @@ export class CasesService {
     if (v.departure <= 0) return { ...head, ...empty, note: 'This number meets the standard: no variance is needed for it.' };
 
     const rows = await this.read<CandidateRow>(
-      `SELECT DISTINCT ON (d.id) d.id, d.city, d.body, d.zone, d.building, d.houses, d.date::text, d.outcome, d.pick,
+      `SELECT DISTINCT ON (d.id) d.id, d.city, d.body, d.zone, d.building, d.houses, coalesce(d.date, d.filed)::text AS date, d.outcome, d.pick,
               v.required, v.proposed, v.unit, v.departure, d.variance_count,
               d.reasons IS NOT NULL AS has_reasons, cardinality(d.conditions) > 0 AS has_conditions
        FROM kb.variance v JOIN kb.decision d ON d.id = v.decision_id
@@ -158,6 +188,7 @@ export class CasesService {
         address: f.address,
         zone: f.zone,
         date: f.date,
+        filed: f.filed,
         summary: f.summary,
         required: r.required,
         proposed: r.proposed,
@@ -199,11 +230,36 @@ export class CasesService {
   private async full(ids: string[]): Promise<Map<string, FullRow>> {
     if (!ids.length) return new Map();
     const rows = await this.read<FullRow>(
-      `SELECT id, city, body, file_no, address, zone, date::text, summary, outcome, outcome_text, conditions, tests, reasons, url, url_kind
+      `SELECT id, city, body, file_no, address, zone, date::text, filed::text, summary, outcome, outcome_text, conditions, tests, reasons, url, url_kind
        FROM kb.decision WHERE id = ANY($1::text[])`,
       [...new Set(ids)],
     );
     return new Map(rows.map((r) => [r.id, r]));
+  }
+
+  /** Earlier files at the same address. An outcome of null means the source lists the file without its result. */
+  private async sameAddress(city?: string, address?: string) {
+    const key = addressKey(address);
+    if (!city || !key) return [];
+    const rows = await this.read<FullRow>(
+      `SELECT id, file_no, address, date::text, filed::text, summary, outcome, outcome_text, reasons, url, url_kind, body FROM kb.decision
+       WHERE address_key = $1 AND lower(city) = lower($2) ORDER BY coalesce(date, filed) DESC NULLS LAST LIMIT 8`,
+      key,
+      city,
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      body: r.body,
+      fileNo: r.file_no,
+      address: r.address,
+      date: r.date,
+      filed: r.filed,
+      summary: r.summary,
+      outcome: r.outcome === 'unknown' ? null : r.outcome,
+      reasons: r.reasons,
+      url: r.url,
+      urlKind: r.url_kind,
+    }));
   }
 
   /** How files with the same kind of work ended, whatever numbers they asked for. */
@@ -222,37 +278,35 @@ export class CasesService {
     return stats && { key: type.key, label: type.label, ...stats };
   }
 
-  private async law(kinds: Kind[], city?: string, zone?: string): Promise<LawClause[]> {
-    const vaughan = !city || city.toLowerCase() === 'vaughan';
-    const rows = await this.read<LawClause & { doc_key: string; topics: string[] }>(
-      `SELECT id, doc, doc_key, clause, title, left(text, 1500) AS text, topics, edition, url FROM kb.clause
-       WHERE topics && $1::text[] AND ($2 OR doc_key NOT LIKE 'vaughan%') ORDER BY doc_key, id`,
-      ['minor_variance_tests', ...kinds],
-      vaughan,
+  /** The clauses to read next to this file: the test, the standard of the zone, what its words mean, and rules for this kind of work. */
+  private async law(kinds: Kind[], city?: string, zone?: string, work?: string): Promise<LawClause[]> {
+    const place = (city ?? 'Vaughan').toLowerCase();
+    const rows = await this.read<LawClause & { topics: string[] }>(
+      `SELECT id, doc, clause, title, left(text, 1500) AS text, topics, edition, url FROM kb.clause
+       WHERE id = ANY($1::text[]) OR $2 = ANY(topics) ORDER BY id`,
+      ALWAYS_LAW,
+      `city:${place}`,
     );
-    const rank = (c: { topics: string[]; clause: string }) =>
-      (c.topics.includes('minor_variance_tests') ? 0 : 2) - (zone && c.topics.includes(`zone:${zone.toUpperCase()}`) ? 1 : 0);
-    return rows
-      .filter((c) => {
-        const zones = c.topics.filter((t) => t.startsWith('zone:'));
-        return !zones.length || (zone ? zones.includes(`zone:${zone.toUpperCase()}`) : false);
-      })
-      .sort((a, b) => rank(a) - rank(b))
-      .slice(0, 8)
+    const zoned = `zone:${(zone ?? '').toUpperCase()}`;
+    const general = (c: { topics: string[] }) => !c.topics.some((t) => t.startsWith('zone:'));
+    const words = LAW_BY_WORK.filter((w) => work && w.work.test(work)).map((w) => w.title);
+    const picked = [
+      ...rows.filter((c) => c.id === ALWAYS_LAW[0]),
+      ...kinds.flatMap((k) => rows.filter((c) => c.topics.includes(k) && c.topics.includes(zoned)).slice(0, 2)),
+      ...kinds.flatMap((k) => rows.filter((c) => c.topics.includes('definition') && DEFINITION_OF[k]?.test(c.title ?? '')).slice(0, 1)),
+      ...words.flatMap((re) => rows.filter((c) => general(c) && !c.topics.includes('definition') && re.test(c.title ?? '')).filter((c, i, all) => all.findIndex((x) => x.title === c.title) === i).slice(0, 2)),
+      ...ALWAYS_LAW.flatMap((id) => rows.filter((c) => c.id === id)),
+    ];
+    return [...new Map(picked.map((c) => [c.id, c])).values()]
+      .slice(0, 10)
       .map((c) => ({ id: c.id, doc: c.doc, clause: c.clause, title: c.title, text: c.text, edition: c.edition, url: c.url }));
   }
 
-  /** Points a clerk would want to hear before reading the cases. Each one quotes a clause that is in the base. */
-  private async notes(asked: { kind: Kind; departure: number }[]) {
-    const small = asked.filter((v) => SETBACKS.includes(v.kind) && v.departure > 0 && v.departure <= 10);
-    if (!small.length) return [];
+  private async notes(asked: AskedNumber[], work?: string) {
     const rows = await this.read<LawClause>(
-      `SELECT id, doc, clause, title, text, edition, url FROM kb.clause WHERE 'as_of_right_setback' = ANY(topics) ORDER BY id LIMIT 1`,
+      `SELECT id, doc, clause, title, text, edition, url FROM kb.clause WHERE id = ANY($1::text[])`,
+      NOTE_CLAUSES,
     );
-    return rows.map((c) => ({
-      text: `${small.map((v) => KINDS[v.kind]).join(' and ')}: the shortfall is 10% or less. Check ${c.doc}, ${c.clause} first: the setback may be allowed without a variance.`,
-      clause: `${c.doc}, ${c.clause}`,
-      url: c.url,
-    }));
+    return lawNotes(asked, work, rows);
   }
 }

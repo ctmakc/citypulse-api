@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsNumber, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { KIND_KEYS, type Kind } from '../case-kinds';
 
 const trim = () => Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value));
@@ -15,6 +15,8 @@ export class AskedVarianceDto {
 export class SimilarDto {
   @IsOptional() @trim() @IsString() @MaxLength(60) city?: string;
   @IsOptional() @trim() @IsString() @MaxLength(40) zone?: string;
+  /** Street address: finds earlier files at the same place. Needs the city. */
+  @IsOptional() @trim() @IsString() @MaxLength(200) address?: string;
   @IsOptional() @IsIn(['house', 'other']) building?: 'house' | 'other';
   /** Description of the work in plain words. */
   @IsOptional() @trim() @IsString() @MaxLength(3000) work?: string;
@@ -24,4 +26,9 @@ export class SimilarDto {
   @ValidateNested({ each: true })
   @Type(() => AskedVarianceDto)
   variances: AskedVarianceDto[];
+}
+
+export class StandardsDto {
+  @trim() @IsString() @MinLength(2) @MaxLength(60) city: string;
+  @IsOptional() @IsIn(['house', 'other']) building?: 'house' | 'other';
 }

@@ -42,10 +42,36 @@ describe('CasesService', () => {
     expect(v.usualConditions[0]).toMatchObject({ key: 'trees' });
   });
 
+  it('lists the standards earlier files name, and leaves out kinds seen in a handful of files', async () => {
+    const { prisma, service } = setup([]);
+    const row = (kind: string, required: number, files: number, total: number) => ({ kind, rule: 'min', unit: 'm', required, files, total });
+    prisma.$queryRawUnsafe.mockResolvedValueOnce([row('rear_yard', 7.5, 30, 40), row('rear_yard', 4, 10, 40), row('height', 3, 9, 9)] as never);
+    const r = await service.standards({ city: 'Kitchener' });
+    expect(r.standards).toHaveLength(1);
+    expect(r.standards[0]).toMatchObject({ kind: 'rear_yard', files: 40, seen: [{ value: 7.5, share: 75 }, { value: 4, share: 25 }] });
+    expect(r.note).toContain('confirm it in the by-law');
+  });
+
   it('says that a number within the standard needs no variance', async () => {
     const r = await setup([cand('a')]).service.similar({ variances: [{ kind: 'rear_yard', required: 6, proposed: 6.4 }] });
     expect(r.variances[0].cases).toEqual([]);
     expect(r.variances[0].note).toContain('no variance is needed');
+  });
+
+  it('warns that a setback within 90% of the standard may need no variance, and only then', async () => {
+    const { prisma, service } = setup([cand('a')]);
+    const other = prisma.$queryRawUnsafe.getMockImplementation()!;
+    prisma.$queryRawUnsafe.mockImplementation((sql: string, ...args: unknown[]) =>
+      (args[0] as string[] | undefined)?.includes?.('planning-act:34(1.4)')
+        ? (Promise.resolve([
+            { id: 'planning-act:34(1.4)', text: 'a minimum setback distance is deemed to be the prescribed percentage', url: 'https://law' },
+            { id: 'oreg-545-06:1.1', text: 'the prescribed percentage is 90 per cent.', url: 'https://reg' },
+          ]) as never)
+        : other(sql, ...args),
+    );
+    const at = async (proposed: number) => (await service.similar({ variances: [{ kind: 'rear_yard', required: 6, proposed }] })).notes;
+    expect((await at(5.4))[0].text).toContain('here 5.4 m');
+    expect(await at(5.39)).toEqual([]);
   });
 
   it('answers 503 while the base is not loaded', async () => {

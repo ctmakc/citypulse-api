@@ -81,3 +81,29 @@ export const WORK_TYPES: Theme[] = [
 export function workType(text: string | null | undefined): Theme | null {
   return (text && WORK_TYPES.find((w) => w.re.test(text))) || null;
 }
+
+/** The by-law's own definition of what is being measured. */
+export const DEFINITION_OF: Partial<Record<Kind, RegExp>> = {
+  rear_yard: /: Yard, rear$/,
+  side_yard: /: Yard, interior side$/,
+  exterior_side_yard: /: Yard, exterior side$/,
+  front_yard: /: Yard, front$/,
+  lot_coverage: /: Lot coverage$/,
+  height: /: Height$/,
+  landscaping: /: Landscape, soft$/,
+  lot_area: /: Lot area$/,
+  lot_frontage: /: Lot frontage$/,
+  floor_area: /: Gross floor area$/,
+  driveway: /: Driveway width$/,
+};
+
+/** General provisions that belong to a kind of work, found by the title of the provision. */
+export const LAW_BY_WORK: { work: RegExp; title: RegExp }[] = [
+  { work: /\b(deck|platform|patio)\b/i, title: /uncovered platform/i },
+  { work: /\b(porch|verandah?|portico)\b/i, title: /\bporch\b/i },
+  { work: /\bbalcony\b/i, title: /balcony, for single/i },
+  { work: /\b(garage|carport)\b/i, title: /detached private garages/i },
+  { work: /\bpool\b/i, title: /swimming pools/i },
+  { work: /\b(shed|cabana|gazebo|pergola|accessory|ancillary)\b/i, title: /accessory buildings|^maximum height$/i },
+  { work: /\b(additional (residential|dwelling) unit|secondary suite|basement apartment|garden suite|laneway)\b/i, title: /(additional|secondary) (residential|dwelling|suite)/i },
+];
